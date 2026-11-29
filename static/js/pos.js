@@ -1039,7 +1039,7 @@
             return `<tr>
               <td>
                 <div style="display:flex; align-items:center; gap:10px;">
-                  <img src="${img}" alt="" style="width:40px;height:40px;border-radius:7px;object-fit:contain;background:#f8f9fa;border:1px solid #e5e7eb;padding:2px;">
+                  <img src="${img}" alt="" title="Clic para ampliar fotos" onclick="window.WhipPOS.openProductGallery(${p.id})" style="width:42px;height:42px;border-radius:7px;object-fit:contain;background:#f8f9fa;border:1px solid #e5e7eb;padding:2px;cursor:zoom-in;">
                   <div>
                     <div style="font-weight:700; font-size:13px; color:#111;">${esc(p.name)}</div>
                     <div style="font-size:11.5px; color:#6b7280;">${esc(p.brand)} · Total: ${p.total_stock} u.</div>
@@ -1184,9 +1184,10 @@
     return images
       .map((url, idx) => {
         const isCover = idx === 0;
-        return `<div style="position:relative; width:96px; border-radius:10px; background:#ffffff; padding:5px; border:${isCover ? "2px solid #111111" : "1px solid #d1d5db"}; display:flex; flex-direction:column; gap:4px; align-items:center;">
-          <div style="width:84px; height:72px; border-radius:6px; background:#f8f9fa; padding:3px; display:flex; align-items:center; justify-content:center; overflow:hidden;">
-            <img src="${url}" alt="" style="width:100%; height:100%; object-fit:contain;">
+        return `<div style="position:relative; width:112px; border-radius:10px; background:#ffffff; padding:5px; border:${isCover ? "2px solid #111111" : "1px solid #d1d5db"}; display:flex; flex-direction:column; gap:4px; align-items:center;">
+          <div onclick="window.WhipPOS.openImageGallery('${mode}', ${idx})" title="Clic para ver en grande" style="position:relative; width:100px; height:88px; border-radius:6px; background:#f8f9fa; padding:3px; display:flex; align-items:center; justify-content:center; overflow:hidden; cursor:zoom-in;">
+            <img src="${esc(url)}" alt="" style="width:100%; height:100%; object-fit:contain;">
+            <span style="position:absolute; bottom:3px; right:3px; background:rgba(17,17,17,0.72); color:#fff; font-size:9.5px; font-weight:700; padding:1px 5px; border-radius:999px; pointer-events:none;">🔍 Ver</span>
           </div>
           <button type="button" onclick="window.WhipPOS.removeImage('${mode}', ${idx})" title="Quitar foto" style="position:absolute; top:-7px; right:-7px; width:20px; height:20px; border-radius:50%; border:none; background:#e63946; color:#fff; font-size:11px; font-weight:800; cursor:pointer; display:flex; align-items:center; justify-content:center;">✕</button>
           ${
@@ -1203,6 +1204,123 @@
       })
       .join("");
   }
+
+  // ---------------- MINI GALERÍA LIGHTBOX EN POS ----------------
+  const galleryState = {
+    mode: "edit", // 'edit' | 'new' | 'readonly'
+    images: [],
+    idx: 0,
+    title: "Vista de fotos",
+  };
+
+  function syncPosGalleryModal() {
+    const modal = document.getElementById("posGalleryModal");
+    if (!modal) return;
+    const list = galleryState.mode === "edit" ? editImages : galleryState.mode === "new" ? newImages : galleryState.images;
+    if (!list || !list.length) {
+      modal.classList.remove("open");
+      return;
+    }
+    if (galleryState.idx >= list.length) galleryState.idx = list.length - 1;
+    if (galleryState.idx < 0) galleryState.idx = 0;
+
+    document.getElementById("posGalleryTitle").textContent = galleryState.title || "Vista de fotos";
+    document.getElementById("posGalleryCounter").textContent = `${galleryState.idx + 1} / ${list.length}${galleryState.idx === 0 ? " · ★ Portada principal" : ""}`;
+    document.getElementById("posGalleryImg").src = list[galleryState.idx];
+
+    const prevBtn = document.getElementById("posGalleryPrev");
+    const nextBtn = document.getElementById("posGalleryNext");
+    if (prevBtn) prevBtn.style.display = list.length > 1 ? "flex" : "none";
+    if (nextBtn) nextBtn.style.display = list.length > 1 ? "flex" : "none";
+
+    const coverBtn = document.getElementById("posGallerySetCoverBtn");
+    const delBtn = document.getElementById("posGalleryDeleteBtn");
+    const isEditable = galleryState.mode === "edit" || galleryState.mode === "new";
+    if (coverBtn) {
+      coverBtn.style.display = isEditable ? "inline-flex" : "none";
+      coverBtn.disabled = galleryState.idx === 0;
+      coverBtn.textContent = galleryState.idx === 0 ? "★ Portada actual" : "★ Usar como Portada";
+      coverBtn.style.opacity = galleryState.idx === 0 ? "0.55" : "1";
+    }
+    if (delBtn) {
+      delBtn.style.display = isEditable ? "inline-flex" : "none";
+    }
+
+    const thumbsWrap = document.getElementById("posGalleryThumbs");
+    if (thumbsWrap) {
+      thumbsWrap.style.display = list.length > 1 ? "flex" : "none";
+      thumbsWrap.innerHTML = list
+        .map(
+          (u, i) => `<button type="button" class="gallery-thumb ${i === galleryState.idx ? "active" : ""}" onclick="window.WhipPOS.selectImageGallery(${i})" title="Foto #${i + 1}">
+            <img src="${esc(u)}" alt="">
+          </button>`
+        )
+        .join("");
+    }
+  }
+
+  function openImageGallery(mode, idx = 0) {
+    const list = mode === "new" ? newImages : editImages;
+    if (!list || !list.length) return;
+    galleryState.mode = mode;
+    galleryState.idx = idx;
+    galleryState.title = mode === "edit"
+      ? (document.getElementById("epName")?.value || "Editar fotos del producto")
+      : (document.getElementById("pnpName")?.value || "Fotos del nuevo producto");
+    syncPosGalleryModal();
+    document.getElementById("posGalleryModal")?.classList.add("open");
+  }
+
+  function openProductGallery(productId) {
+    const p = state.products.find((x) => x.id === productId);
+    if (!p || !p.images || !p.images.length) return;
+    galleryState.mode = "readonly";
+    galleryState.images = [...p.images];
+    galleryState.idx = 0;
+    galleryState.title = `${p.brand} — ${p.name}`;
+    syncPosGalleryModal();
+    document.getElementById("posGalleryModal")?.classList.add("open");
+  }
+
+  function stepImageGallery(delta) {
+    const list = galleryState.mode === "edit" ? editImages : galleryState.mode === "new" ? newImages : galleryState.images;
+    if (!list || list.length < 2) return;
+    galleryState.idx = (galleryState.idx + delta + list.length) % list.length;
+    syncPosGalleryModal();
+  }
+
+  function selectImageGallery(idx) {
+    galleryState.idx = idx;
+    syncPosGalleryModal();
+  }
+
+  function setCoverFromGallery() {
+    if (galleryState.mode !== "edit" && galleryState.mode !== "new") return;
+    if (galleryState.idx <= 0) return;
+    setCoverImage(galleryState.mode, galleryState.idx);
+    galleryState.idx = 0;
+    syncPosGalleryModal();
+    toast("★ Foto establecida como Portada");
+  }
+
+  function deleteFromGallery() {
+    if (galleryState.mode !== "edit" && galleryState.mode !== "new") return;
+    removeImage(galleryState.mode, galleryState.idx);
+    syncPosGalleryModal();
+  }
+
+  document.addEventListener("keydown", (e) => {
+    const modal = document.getElementById("posGalleryModal");
+    if (!modal || !modal.classList.contains("open")) return;
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      modal.classList.remove("open");
+    } else if (e.key === "ArrowLeft") {
+      stepImageGallery(-1);
+    } else if (e.key === "ArrowRight") {
+      stepImageGallery(1);
+    }
+  });
 
   function renderEditImages() {
     const wrap = document.getElementById("epImagesList");
@@ -1848,6 +1966,12 @@
     setCoverImage,
     moveImage,
     removeImage,
+    openImageGallery,
+    openProductGallery,
+    stepImageGallery,
+    selectImageGallery,
+    setCoverFromGallery,
+    deleteFromGallery,
     importProductsFile,
     addEditVariantRow,
     setSalesFilter(f, btn) {

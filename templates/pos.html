@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}?v=5">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}?v=30">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/pos.css') }}?v=7">
   <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
 </head>
@@ -693,10 +693,33 @@
     </div>
   </div>
 
+  <!-- MODAL GALERÍA DE IMÁGENES AMPLIADA (EDITAR / CREAR PRODUCTO) -->
+  <div class="modal-backdrop" id="posGalleryModal" style="z-index:115;" onclick="if(event.target===this)this.classList.remove('open')">
+    <div class="gallery-modal-box">
+      <div class="cart-head" style="gap:10px; flex-wrap:wrap;">
+        <div>
+          <h2 id="posGalleryTitle" style="margin:0; font-size:15px;">Vista de fotos del producto</h2>
+          <span id="posGalleryCounter" style="font-size:11.5px; color:#6b7280; font-weight:700;">1 / 1</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <button type="button" id="posGallerySetCoverBtn" class="btn btn-dark" style="height:30px; padding:0 11px; font-size:11.5px;" onclick="window.WhipPOS.setCoverFromGallery()">★ Usar como Portada</button>
+          <button type="button" id="posGalleryDeleteBtn" class="btn btn-outline" style="height:30px; padding:0 10px; font-size:11.5px; border-color:#e63946; color:#e63946;" onclick="window.WhipPOS.deleteFromGallery()">Quitar foto</button>
+          <button type="button" onclick="document.getElementById('posGalleryModal').classList.remove('open')" style="background:none; border:none; font-size:20px; cursor:pointer; color:var(--ink); padding:0 4px;">✕</button>
+        </div>
+      </div>
+      <div class="gallery-stage">
+        <button type="button" class="gallery-nav-btn prev" id="posGalleryPrev" aria-label="Foto anterior" onclick="window.WhipPOS.stepImageGallery(-1)">‹</button>
+        <img id="posGalleryImg" src="" alt="Vista ampliada">
+        <button type="button" class="gallery-nav-btn next" id="posGalleryNext" aria-label="Foto siguiente" onclick="window.WhipPOS.stepImageGallery(1)">›</button>
+      </div>
+      <div class="gallery-thumbs" id="posGalleryThumbs"></div>
+    </div>
+  </div>
+
   <div id="webOrderAlertStack" class="web-order-alert-stack" aria-live="assertive"></div>
   <div id="posToast" class="pos-toast"></div>
 {% endif %}
 
-<script src="{{ url_for('static', filename='js/pos.js') }}?v=25"></script>
+<script src="{{ url_for('static', filename='js/pos.js') }}?v=26"></script>
 </body>
 </html>
