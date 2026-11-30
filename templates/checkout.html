@@ -1,18 +1,23 @@
 {% extends "base.html" %}
 {% block title %}Finalizar compra | Whip Store{% endblock %}
-{% block head_extra %}<meta name="robots" content="noindex, nofollow">{% endblock %}
+{% block head_extra %}
+<meta name="robots" content="noindex, nofollow">
+{% if MP_PUBLIC_KEY %}
+<script src="https://sdk.mercadopago.com/js/v2"></script>
+{% endif %}
+{% endblock %}
 {% block content %}
 <div class="container" style="padding: 36px 18px 64px; max-width: 1100px;">
   <div id="checkoutContainer">
     <div style="display:flex; justify-content:space-between; align-items:center; padding-bottom:20px; border-bottom:1px solid #e5e7eb; margin-bottom:28px;">
       <div>
         <h1 style="margin:0; font-size:28px; font-weight:800;">Finalizar compra</h1>
-        <p style="margin:4px 0 0; font-size:13.5px; color:#6b7280;">Checkout rápido · Validación y descuento real de stock en base de datos</p>
+        <p style="margin:4px 0 0; font-size:13.5px; color:#6b7280;">Checkout seguro · Validación y descuento real de stock en base de datos</p>
       </div>
       <span class="stock-pill stock-ok">🔒 Sitio seguro SSL</span>
     </div>
 
-    <form id="checkoutForm" class="checkout-grid">
+    <div id="checkoutForm" class="checkout-grid">
       <!-- IZQUIERDA -->
       <div>
         <div id="checkoutError" style="display:none; margin-bottom:16px; padding:12px 14px; border-radius:10px; background:#fef2f2; border:1px solid #fecaca; color:#e63946; font-size:13px; font-weight:700;"></div>
@@ -108,27 +113,76 @@
         <div class="card-panel">
           <h2 style="margin:0 0 14px; font-size:16px; font-weight:800;">3. Medio de pago</h2>
 
-          <label class="pay-option" id="optTransfer">
-            <input type="radio" name="payMethod" value="TRANSFERENCIA">
-            <div style="flex:1;">
-              <div style="display:flex; justify-content:space-between; align-items:center;">
-                <strong style="font-size:14px;">🏦 Transferencia Bancaria</strong>
-                <span class="badge badge-free">15% OFF</span>
+          <div class="pay-accordion">
+            <!-- OPCIÓN 1: TARJETA INLINE (MERCADO PAGO BRICKS) -->
+            <div class="pay-acc-item" id="optCard">
+              <label class="pay-acc-head">
+                <div class="pay-acc-left">
+                  <input type="radio" name="payMethod" value="TARJETA">
+                  <div>
+                    <span class="pay-acc-title">Tarjeta de crédito o débito</span>
+                    <span class="pay-acc-pill">Hasta 6 cuotas sin interés</span>
+                  </div>
+                </div>
+                <span class="pay-acc-icon">💳</span>
+              </label>
+              <div class="pay-acc-body">
+                {% if MP_PUBLIC_KEY %}
+                  <div id="cardBrickLoading" style="font-size:12.5px; color:#6b7280; padding:10px 0;">Cargando formulario seguro de tarjeta...</div>
+                  <div id="cardPaymentBrick_container"></div>
+                {% else %}
+                  <div style="padding:12px 14px; border-radius:8px; background:#fffbeb; border:1px solid #fde68a; color:#92400e; font-size:12.5px; line-height:1.5;">
+                    <strong>Modo local sin MP_PUBLIC_KEY:</strong> Configurá <code>MP_PUBLIC_KEY</code> y <code>MP_ACCESS_TOKEN</code> en tu entorno (o <code>.env</code>) para visualizar aquí los campos seguros de tarjeta de Mercado Pago.
+                  </div>
+                {% endif %}
+                <div style="margin-top:12px; padding-top:10px; border-top:1px solid #e5e7eb;">
+                  <div style="font-size:11.5px; color:#4b5563; font-weight:600;">Tarjetas procesadas de forma segura por Mercado Pago:</div>
+                  <div class="mp-brands-row">
+                    <span class="mp-brand-chip">VISA</span>
+                    <span class="mp-brand-chip">MASTERCARD</span>
+                    <span class="mp-brand-chip">AMEX</span>
+                    <span class="mp-brand-chip">NARANJA X</span>
+                    <span class="mp-brand-chip">CABAL</span>
+                    <span class="mp-brand-chip">MAESTRO</span>
+                  </div>
+                </div>
               </div>
-              <p style="margin:4px 0 0; font-size:12px; color:#6b7280;">Te mostramos el Alias / CBU al confirmar y nos enviás el comprobante por WhatsApp.</p>
             </div>
-          </label>
 
-          <label class="pay-option" id="optMp">
-            <input type="radio" name="payMethod" value="MERCADOPAGO">
-            <div style="flex:1;">
-              <div style="display:flex; justify-content:space-between; align-items:center;">
-                <strong style="font-size:14px;">💳 Mercado Pago — Tarjetas</strong>
-                <span style="font-size:11.5px; font-weight:700; color:#4b5563;">Hasta 6 cuotas sin interés</span>
+            <!-- OPCIÓN 2: TRANSFERENCIA / EFECTIVO -->
+            <div class="pay-acc-item" id="optTransfer">
+              <label class="pay-acc-head">
+                <div class="pay-acc-left">
+                  <input type="radio" name="payMethod" value="TRANSFERENCIA">
+                  <div>
+                    <span class="pay-acc-title">Efectivo o Transferencia Bancaria</span>
+                    <span class="pay-acc-pill" id="optTransferAmountBadge">15% OFF</span>
+                  </div>
+                </div>
+                <span class="pay-acc-icon">💵</span>
+              </label>
+              <div class="pay-acc-body" style="font-size:12.5px; color:#4b5563; line-height:1.55;">
+                Al confirmar te mostramos el <strong>Alias y CBU</strong> para transferir y enviarnos el comprobante por WhatsApp. Tu stock queda reservado por <strong>24 horas</strong>.
               </div>
-              <p style="margin:4px 0 0; font-size:12px; color:#6b7280;">Te redirigimos al Checkout oficial de Mercado Pago para abonar de forma segura.</p>
             </div>
-          </label>
+
+            <!-- OPCIÓN 3: MERCADO PAGO CUENTA / MERCADO CRÉDITO -->
+            <div class="pay-acc-item" id="optMp">
+              <label class="pay-acc-head">
+                <div class="pay-acc-left">
+                  <input type="radio" name="payMethod" value="MERCADOPAGO">
+                  <div>
+                    <span class="pay-acc-title">Mercado Pago / Mercado Crédito</span>
+                    <span class="pay-acc-pill">Hasta 6 cuotas sin interés</span>
+                  </div>
+                </div>
+                <span class="pay-acc-icon">🤝</span>
+              </label>
+              <div class="pay-acc-body" style="font-size:12.5px; color:#4b5563; line-height:1.55;">
+                Pagá con <strong>dinero en cuenta</strong>, <strong>Mercado Crédito</strong> o tus tarjetas guardadas desde tu cuenta de Mercado Pago.
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -156,11 +210,11 @@
           </div>
         </div>
 
-        <button type="submit" id="coSubmitBtn" class="btn btn-cta" style="width:100%; height:50px; margin-top:18px;">
+        <button type="button" id="coSubmitBtn" class="btn btn-cta" style="width:100%; height:50px; margin-top:18px;">
           FINALIZAR COMPRA
         </button>
       </div>
-    </form>
+    </div>
   </div>
 
   <!-- PANTALLA DE CONFIRMACIÓN -->
@@ -303,9 +357,16 @@
         .join("");
 
       const subtotal = cart.reduce((s, i) => s + i.price * i.quantity, 0);
-      const discount = paymentMethod === "TRANSFERENCIA" ? Math.round(subtotal * 0.15) : 0;
       const shipping = shippingCost !== null ? shippingCost : 0;
+      const transferTotalPreview = Math.max(0, subtotal - Math.round(subtotal * 0.15) + shipping);
+      const trBadge = document.getElementById("optTransferAmountBadge");
+      if (trBadge) {
+        trBadge.textContent = `Pagás ${window.WhipStore.formatARS(transferTotalPreview)} (15% OFF)`;
+      }
+
+      const discount = paymentMethod === "TRANSFERENCIA" ? Math.round(subtotal * 0.15) : 0;
       const total = Math.max(0, subtotal - discount + shipping);
+      currentCardTotal = Math.max(0, subtotal + shipping);
 
       document.getElementById("coSubtotal").textContent = window.WhipStore.formatARS(subtotal);
       document.getElementById("coDiscountRow").style.display = discount > 0 ? "flex" : "none";
@@ -331,26 +392,95 @@
       }
       document.getElementById("coTotal").textContent = window.WhipStore.formatARS(total);
       document.getElementById("coSubmitBtn").textContent =
-        paymentMethod === "TRANSFERENCIA"
+        paymentMethod === "TARJETA"
+          ? "PAGAR CON TARJETA"
+          : paymentMethod === "TRANSFERENCIA"
           ? "CONFIRMAR PEDIDO POR TRANSFERENCIA"
           : paymentMethod === "MERCADOPAGO"
-          ? "PAGAR CON MERCADO PAGO"
+          ? "CONTINUAR A MERCADO PAGO"
           : "FINALIZAR COMPRA";
+
+      if (paymentMethod === "TARJETA" && mountedBrickAmount !== null && mountedBrickAmount !== currentCardTotal) {
+        mountCardBrick();
+      }
+    }
+
+    const MP_PUB_KEY = {{ MP_PUBLIC_KEY | tojson }};
+    const mpInstance = MP_PUB_KEY && window.MercadoPago ? new window.MercadoPago(MP_PUB_KEY, { locale: "es-AR" }) : null;
+    let cardBrickController = null;
+    let mountedBrickAmount = null;
+    let currentCardTotal = 0;
+    let brickMounting = false;
+
+    async function mountCardBrick() {
+      if (!mpInstance || !document.getElementById("cardPaymentBrick_container") || brickMounting) return;
+      if (currentCardTotal <= 0) return;
+      brickMounting = true;
+      const loadingEl = document.getElementById("cardBrickLoading");
+      if (loadingEl) loadingEl.style.display = "block";
+      try {
+        if (cardBrickController && typeof cardBrickController.unmount === "function") {
+          cardBrickController.unmount();
+          cardBrickController = null;
+        }
+        const bricksBuilder = mpInstance.bricks();
+        const emailVal = (document.getElementById("coEmail")?.value || "").trim();
+        cardBrickController = await bricksBuilder.create("cardPayment", "cardPaymentBrick_container", {
+          initialization: {
+            amount: currentCardTotal,
+            payer: emailVal ? { email: emailVal } : {},
+          },
+          customization: {
+            visual: {
+              hidePaymentButton: true,
+              hideFormTitle: true,
+            },
+            paymentMethods: {
+              maxInstallments: 6,
+              minInstallments: 1,
+            },
+          },
+          callbacks: {
+            onReady: () => {
+              if (loadingEl) loadingEl.style.display = "none";
+            },
+            onError: (err) => {
+              console.error("MP Brick error:", err);
+              if (loadingEl) loadingEl.style.display = "none";
+            },
+          },
+        });
+        mountedBrickAmount = currentCardTotal;
+      } catch (e) {
+        console.error("No se pudo iniciar Card Payment Brick:", e);
+        if (loadingEl) loadingEl.textContent = "No se pudo cargar el formulario de tarjeta. Recargá la página o elegí Mercado Pago.";
+      } finally {
+        brickMounting = false;
+      }
     }
 
     document.querySelectorAll('input[name="payMethod"]').forEach((radio) => {
       radio.addEventListener("change", () => {
         paymentMethod = radio.value;
-        document.getElementById("optTransfer").classList.toggle("selected", paymentMethod === "TRANSFERENCIA");
-        document.getElementById("optMp").classList.toggle("selected", paymentMethod === "MERCADOPAGO");
+        document.getElementById("optCard")?.classList.toggle("selected", paymentMethod === "TARJETA");
+        document.getElementById("optTransfer")?.classList.toggle("selected", paymentMethod === "TRANSFERENCIA");
+        document.getElementById("optMp")?.classList.toggle("selected", paymentMethod === "MERCADOPAGO");
         renderSummary();
+        if (paymentMethod === "TARJETA" && (!cardBrickController || mountedBrickAmount !== currentCardTotal)) {
+          mountCardBrick();
+        }
       });
     });
 
-    document.getElementById("checkoutForm")?.addEventListener("submit", async (e) => {
-      e.preventDefault();
+    document.getElementById("coSubmitBtn")?.addEventListener("click", async () => {
       const errBox = document.getElementById("checkoutError");
       errBox.style.display = "none";
+
+      // Validar campos de contacto obligatorios
+      for (const id of ["coName", "coEmail", "coPhone"]) {
+        const inp = document.getElementById(id);
+        if (inp && !inp.reportValidity()) return;
+      }
 
       if (!deliveryMode) {
         errBox.textContent = "Elegí si preferís retiro en sucursal o envío por Correo Argentino.";
@@ -359,12 +489,47 @@
         return;
       }
 
+      if (deliveryMode === "ENVIO") {
+        for (const id of ["coAddress", "coCp", "coCity"]) {
+          const inp = document.getElementById(id);
+          if (inp && !inp.reportValidity()) return;
+        }
+      }
+
       if (!paymentMethod) {
         errBox.textContent = "Seleccioná un medio de pago para continuar.";
         errBox.style.display = "block";
         errBox.scrollIntoView({ behavior: "smooth", block: "center" });
         return;
       }
+
+      const submitBtn = document.getElementById("coSubmitBtn");
+      const prevBtnText = submitBtn.textContent;
+      let cardFormData = null;
+
+      if (paymentMethod === "TARJETA") {
+        if (!cardBrickController) {
+          errBox.textContent = "El formulario de tarjeta no está disponible. Configurá MP_PUBLIC_KEY o elegí Mercado Pago.";
+          errBox.style.display = "block";
+          errBox.scrollIntoView({ behavior: "smooth", block: "center" });
+          return;
+        }
+        try {
+          submitBtn.disabled = true;
+          submitBtn.textContent = "VALIDANDO TARJETA...";
+          cardFormData = await cardBrickController.getFormData();
+        } catch (brickErr) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = prevBtnText;
+          errBox.textContent = "Revisá que todos los campos de la tarjeta (número, vencimiento, CVV, cuotas y DNI) estén completos.";
+          errBox.style.display = "block";
+          document.getElementById("optCard")?.scrollIntoView({ behavior: "smooth", block: "center" });
+          return;
+        }
+      }
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = paymentMethod === "TARJETA" ? "PROCESANDO PAGO..." : "CONFIRMANDO PEDIDO...";
 
       const cart = window.WhipStore.getCart();
       const payload = {
@@ -379,81 +544,107 @@
         payment_method: paymentMethod,
         items: cart.map((i) => ({ variant_id: i.variant_id, quantity: i.quantity })),
       };
-
-      const res = await fetch("/api/checkout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json();
-
-      if (!data.ok) {
-        errBox.textContent = data.error || "No se pudo confirmar el pedido.";
-        errBox.style.display = "block";
-        return;
+      if (cardFormData) {
+        payload.card_data = cardFormData;
       }
 
-      window.WhipStore.clearCart();
-      if (data.init_point) {
-        window.location.href = data.init_point;
-        return;
-      }
+      try {
+        const res = await fetch("/api/checkout", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
 
-      const ord = data.order;
-      document.getElementById("checkoutContainer").style.display = "none";
-      const box = document.getElementById("checkoutSuccess");
-      box.style.display = "block";
-
-      const waText = encodeURIComponent(
-        `¡Hola Whip Helmets! Acabo de realizar el pedido #${ord.order_number} por ${window.WhipStore.formatARS(ord.total)} y envío mi comprobante.`
-      );
-
-      const esc = (s) =>
-        String(s ?? "")
-          .replace(/&/g, "&amp;")
-          .replace(/</g, "&lt;")
-          .replace(/>/g, "&gt;")
-          .replace(/"/g, "&quot;")
-          .replace(/'/g, "&#39;");
-
-      box.innerHTML = `
-        <div class="card-panel" style="padding:30px;">
-          <div style="text-align:center;">
-            <div style="font-size:44px;">✅</div>
-            <span class="section-eyebrow">Pedido #${esc(ord.order_number)} confirmado</span>
-            <h1 style="margin:6px 0 8px; font-size:26px;">¡Gracias por tu compra, ${esc((ord.customer_name || "").split(" ")[0])}!</h1>
-            <p style="font-size:13.5px; color:#6b7280; margin:0 0 22px;">
-              ${ord.payment_method === "TRANSFERENCIA" ? "El stock quedó reservado por <strong>24 horas</strong> hasta recibir tu comprobante de pago." : "El stock quedó reservado automáticamente."}
-            </p>
-          </div>
-          ${
-            ord.payment_method === "TRANSFERENCIA"
-              ? `
-            <div style="background:#ecfdf5; border:1px solid #a7f3d0; border-radius:12px; padding:16px; margin-bottom:20px;">
-              <strong style="font-size:14px; color:#065f46;">🏦 Datos para transferir</strong>
-              <div style="background:#fff; border:1px solid #a7f3d0; border-radius:8px; padding:12px; margin:10px 0; font-family:monospace; font-size:13px; line-height:1.7;">
-                <div><strong>Titular:</strong> {{ TRANSFERENCIA_TITULAR }}</div>
-                ${ "{{ TRANSFERENCIA_CUIL }}" ? `<div><strong>CUIL/CUIT:</strong> {{ TRANSFERENCIA_CUIL }}</div>` : "" }
-                <div><strong>Alias:</strong> {{ TRANSFERENCIA_ALIAS }}</div>
-                <div><strong>CBU:</strong> {{ TRANSFERENCIA_CBU }}</div>
-                <div><strong>Monto exacto:</strong> ${window.WhipStore.formatARS(ord.total)}</div>
-              </div>
-              <a href="https://wa.me/{{ STORE_WHATSAPP }}?text=${waText}" target="_blank" class="btn" style="width:100%; background:#25D366; color:#fff;">
-                💬 Enviar comprobante por WhatsApp
-              </a>
-            </div>
-          `
-              : `
-            <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:12px; padding:14px; margin-bottom:20px; font-size:13px; color:#1e3a8a;">
-              <strong>Pedido registrado:</strong> Recibimos tu pedido y te contactaremos para coordinar el despacho por Correo Argentino.
-            </div>
-          `
+        if (!data.ok) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = prevBtnText;
+          errBox.textContent = data.error || "No se pudo confirmar el pedido.";
+          errBox.style.display = "block";
+          errBox.scrollIntoView({ behavior: "smooth", block: "center" });
+          if (data.card_rejected) {
+            mountCardBrick();
           }
-          <div style="display:flex; gap:10px; flex-wrap:wrap;">
-            <a href="/" class="btn btn-dark" style="flex:1;">Volver a la tienda</a>
+          return;
+        }
+
+        window.WhipStore.clearCart();
+        if (data.init_point) {
+          window.location.href = data.init_point;
+          return;
+        }
+
+        const ord = data.order;
+        document.getElementById("checkoutContainer").style.display = "none";
+        const box = document.getElementById("checkoutSuccess");
+        box.style.display = "block";
+
+        const waText = encodeURIComponent(
+          `¡Hola Whip Helmets! Acabo de realizar el pedido #${ord.order_number} por ${window.WhipStore.formatARS(ord.total)}${ord.payment_method === "TRANSFERENCIA" ? " y envío mi comprobante." : "."}`
+        );
+
+        const esc = (s) =>
+          String(s ?? "")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#39;");
+
+        const isPendingCard = data.payment_result === "pending";
+
+        box.innerHTML = `
+          <div class="card-panel" style="padding:30px;">
+            <div style="text-align:center;">
+              <div style="font-size:44px;">${isPendingCard ? "⏳" : "✅"}</div>
+              <span class="section-eyebrow">${isPendingCard ? `Pedido #${esc(ord.order_number)} en revisión` : `Pedido #${esc(ord.order_number)} confirmado`}</span>
+              <h1 style="margin:6px 0 8px; font-size:26px;">¡Gracias por tu compra, ${esc((ord.customer_name || "").split(" ")[0])}!</h1>
+              <p style="font-size:13.5px; color:#6b7280; margin:0 0 22px;">
+                ${
+                  ord.payment_method === "TRANSFERENCIA"
+                    ? "El stock quedó reservado por <strong>24 horas</strong> hasta recibir tu comprobante de pago."
+                    : isPendingCard
+                    ? "Mercado Pago está validando el pago con tu tarjeta. Te avisaremos apenas se acredite."
+                    : "Tu pago fue aprobado en el acto y el stock ya quedó descontado para preparar tu pedido."
+                }
+              </p>
+            </div>
+            ${
+              ord.payment_method === "TRANSFERENCIA"
+                ? `
+              <div style="background:#ecfdf5; border:1px solid #a7f3d0; border-radius:12px; padding:16px; margin-bottom:20px;">
+                <strong style="font-size:14px; color:#065f46;">🏦 Datos para transferir</strong>
+                <div style="background:#fff; border:1px solid #a7f3d0; border-radius:8px; padding:12px; margin:10px 0; font-family:monospace; font-size:13px; line-height:1.7;">
+                  <div><strong>Titular:</strong> {{ TRANSFERENCIA_TITULAR }}</div>
+                  ${ "{{ TRANSFERENCIA_CUIL }}" ? `<div><strong>CUIL/CUIT:</strong> {{ TRANSFERENCIA_CUIL }}</div>` : "" }
+                  <div><strong>Alias:</strong> {{ TRANSFERENCIA_ALIAS }}</div>
+                  <div><strong>CBU:</strong> {{ TRANSFERENCIA_CBU }}</div>
+                  <div><strong>Monto exacto:</strong> ${window.WhipStore.formatARS(ord.total)}</div>
+                </div>
+                <a href="https://wa.me/{{ STORE_WHATSAPP }}?text=${waText}" target="_blank" class="btn" style="width:100%; background:#25D366; color:#fff;">
+                  💬 Enviar comprobante por WhatsApp
+                </a>
+              </div>
+            `
+                : `
+              <div style="background:#ecfdf5; border:1px solid #a7f3d0; border-radius:12px; padding:16px; margin-bottom:20px; font-size:13px; color:#065f46;">
+                <strong>💳 Pago registrado (${window.WhipStore.formatARS(ord.total)}):</strong>
+                ${ord.mp_payment_id ? `Comprobante Mercado Pago <code>#${esc(ord.mp_payment_id)}</code>. ` : ""}
+                Ya estamos preparando tu pedido.
+              </div>
+            `
+            }
+            <div style="display:flex; gap:10px; flex-wrap:wrap;">
+              <a href="/" class="btn btn-dark" style="flex:1;">Volver a la tienda</a>
+            </div>
           </div>
-        </div>
-      `;
+        `;
+      } catch (netErr) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = prevBtnText;
+        errBox.textContent = "Error de conexión al procesar el pedido. Intentá nuevamente.";
+        errBox.style.display = "block";
+      }
     });
 
     renderSummary();

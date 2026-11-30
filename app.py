@@ -5,12 +5,23 @@ import io
 import os
 import re
 import time
+import uuid
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.utils import secure_filename
 from flask import Flask, Response, jsonify, redirect, render_template, request, send_file, session
 from sqlalchemy import inspect, text
+
+# Cargar variables de archivo .env local si existe (sin pisar variables de Railway/sistema)
+_env_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+if os.path.isfile(_env_file):
+    with open(_env_file, "r", encoding="utf-8") as _ef:
+        for _line in _ef:
+            _line = _line.strip()
+            if _line and not _line.startswith("#") and "=" in _line:
+                _k, _v = _line.split("=", 1)
+                os.environ.setdefault(_k.strip(), _v.strip().strip('"').strip("'"))
 from models import (
     CashMovement,
     CashSession,
@@ -549,6 +560,25 @@ def _auto_expire_reservations_hook():
     expire_stale_unpaid_orders(force=False)
 
 
+def _mp_rejection_message(status_detail):
+    """Traduce códigos de rechazo de Mercado Pago a mensajes claros en español."""
+    detail = str(status_detail or "").strip().lower()
+    mapping = {
+        "cc_rejected_bad_filled_card_number": "Revisá el número de la tarjeta.",
+        "cc_rejected_bad_filled_date": "Revisá la fecha de vencimiento de la tarjeta.",
+        "cc_rejected_bad_filled_other": "Revisá los datos ingresados de la tarjeta.",
+        "cc_rejected_bad_filled_security_code": "Revisá el código de seguridad (CVV) de la tarjeta.",
+        "cc_rejected_call_for_authorize": "Debés autorizar este pago ante el banco emisor de tu tarjeta.",
+        "cc_rejected_card_disabled": "La tarjeta no está activa. Comunicate con tu banco para habilitarla.",
+        "cc_rejected_duplicated_payment": "Ya se procesó un pago idéntico recientemente.",
+        "cc_rejected_high_risk": "El pago fue rechazado por prevención de seguridad. Probá con otra tarjeta o medio de pago.",
+        "cc_rejected_insufficient_amount": "La tarjeta no tiene saldo o límite suficiente.",
+        "cc_rejected_invalid_installments": "La tarjeta no admite esa cantidad de cuotas.",
+        "cc_rejected_max_attempts": "Alcanzaste el límite de intentos permitidos con esta tarjeta.",
+    }
+    return mapping.get(detail, "La tarjeta rechazó el pago. Revisá los datos o probá con otra tarjeta.")
+
+
 @app.route("/api/checkout", methods=["POST"])
 def api_checkout():
     ip = _client_ip()
@@ -583,8 +613,16 @@ def api_checkout():
             return jsonify({"ok": False, "error": "Completá todos los campos obligatorios."}), 400
 
     payment_method = str(data.get("payment_method", "")).strip().upper()
-    if payment_method not in ("TRANSFERENCIA", "MERCADOPAGO"):
+    if payment_method not in ("TRANSFERENCIA", "MERCADOPAGO", "TARJETA"):
         return jsonify({"ok": False, "error": "Seleccioná un medio de pago válido."}), 400
+
+    mp_access_token = os.environ.get("MP_ACCESS_TOKEN", "").strip()
+    card_data = data.get("card_data") if isinstance(data.get("card_data"), dict) else {}
+    if payment_method == "TARJETA":
+        if not mp_access_token:
+            return jsonify({"ok": False, "error": "El cobro con tarjeta no está configurado todavía (falta MP_ACCESS_TOKEN)."}), 503
+        if not str(card_data.get("token") or "").strip() or not str(card_data.get("payment_method_id") or "").strip():
+            return jsonify({"ok": False, "error": "Completá todos los datos de la tarjeta para continuar."}), 400
 
     if not is_pickup:
         quote = calculate_correo_argentino_quotes(data.get("postal_code"))
@@ -654,8 +692,7 @@ def api_checkout():
         last_order = Order.query.order_by(Order.order_number.desc()).with_for_update().first()
         next_number = (last_order.order_number + 1) if last_order else 1001
 
-        mp_access_token = os.environ.get("MP_ACCESS_TOKEN", "").strip()
-        is_mp_real = payment_method == "MERCADOPAGO" and bool(mp_access_token)
+        is_mp_deferred = payment_method == "TARJETA" or (payment_method == "MERCADOPAGO" and bool(mp_access_token))
 
         new_order = Order(
             order_number=next_number,
@@ -673,14 +710,14 @@ def api_checkout():
             discount_amount=discount_amount,
             shipping_cost=shipping_cost,
             total=total,
-            # Para Mercado Pago real NO se descuenta stock hasta que MP confirme el pago aprobado
-            stock_deducted=not is_mp_real,
+            # Para Tarjeta y Mercado Pago real NO se descuenta stock hasta confirmar aprobación
+            stock_deducted=not is_mp_deferred,
         )
         db.session.add(new_order)
         db.session.flush()
 
         for variant, qty in order_items_to_create:
-            if not is_mp_real:
+            if not is_mp_deferred:
                 variant.stock -= qty
             db.session.add(
                 OrderItem(
@@ -693,7 +730,7 @@ def api_checkout():
                     unit_price=variant.product.price,
                 )
             )
-            if not is_mp_real:
+            if not is_mp_deferred:
                 record_stock_movement(
                     variant,
                     -qty,
@@ -705,8 +742,74 @@ def api_checkout():
         db.session.commit()
         session["last_order_number"] = new_order.order_number
 
-        # Si hay MP_ACCESS_TOKEN configurado, crear Preferencia real de Mercado Pago Checkout Pro
-        if is_mp_real:
+        # Cobro directo con Tarjeta en el sitio (Mercado Pago Checkout API / Card Payment Brick)
+        if payment_method == "TARJETA":
+            try:
+                import mercadopago
+                from mercadopago.config import RequestOptions
+
+                sdk = mercadopago.SDK(mp_access_token)
+                base_url = (os.environ.get("BASE_URL") or request.host_url).rstrip("/")
+                payer_in = card_data.get("payer") if isinstance(card_data.get("payer"), dict) else {}
+                ident_in = payer_in.get("identification") if isinstance(payer_in.get("identification"), dict) else {}
+
+                payment_payload = {
+                    "transaction_amount": float(total),
+                    "token": str(card_data.get("token") or "").strip(),
+                    "description": f"Whip Store — Pedido #{new_order.order_number}",
+                    "installments": max(1, min(12, int(card_data.get("installments") or 1))),
+                    "payment_method_id": str(card_data.get("payment_method_id") or "").strip(),
+                    "external_reference": str(new_order.order_number),
+                    "statement_descriptor": "WHIP STORE",
+                    "payer": {
+                        "email": str(payer_in.get("email") or new_order.customer_email).strip(),
+                        "identification": {
+                            "type": str(ident_in.get("type") or "DNI").strip(),
+                            "number": re.sub(r"\D", "", str(ident_in.get("number") or "")),
+                        },
+                    },
+                }
+                if card_data.get("issuer_id"):
+                    payment_payload["issuer_id"] = str(card_data["issuer_id"]).strip()
+                if base_url.startswith("https://") and "localhost" not in base_url and "127.0.0.1" not in base_url:
+                    payment_payload["notification_url"] = f"{base_url}/api/webhooks/mercadopago"
+
+                req_opts = RequestOptions(
+                    custom_headers={"x-idempotency-key": f"whip-{new_order.order_number}-{uuid.uuid4().hex[:10]}"}
+                )
+                pay_res = sdk.payment().create(payment_payload, request_options=req_opts)
+                pay_body = pay_res.get("response") or {}
+                http_status = int(pay_res.get("status") or 500)
+                mp_status = str(pay_body.get("status") or "").lower()
+                mp_detail = str(pay_body.get("status_detail") or "").lower()
+                mp_id = pay_body.get("id")
+
+                if http_status in (200, 201) and mp_status == "approved":
+                    new_order.mp_payment_id = str(mp_id or "")[:100]
+                    new_order.payment_status = "PAID"
+                    new_order.shipping_status = "PREPARING"
+                    _deduct_order_stock_if_needed(new_order, "Tarjeta web aprobada Pedido")
+                    db.session.commit()
+                    return jsonify({"ok": True, "payment_result": "approved", "order": new_order.to_dict()})
+
+                if http_status in (200, 201) and mp_status in ("in_process", "pending"):
+                    new_order.mp_payment_id = str(mp_id or "")[:100]
+                    db.session.commit()
+                    return jsonify({"ok": True, "payment_result": "pending", "order": new_order.to_dict()})
+
+                # Pago rechazado o inválido -> limpiar orden no pagada para que pueda reintentar limpio
+                print(f"Pago con tarjeta rechazado Pedido #{new_order.order_number}: status={mp_status} detail={mp_detail} body={pay_body}")
+                db.session.delete(new_order)
+                db.session.commit()
+                return jsonify({"ok": False, "card_rejected": True, "error": _mp_rejection_message(mp_detail)}), 402
+            except Exception as card_exc:
+                print(f"Error procesando cobro con tarjeta Pedido #{new_order.order_number}: {card_exc}")
+                db.session.delete(new_order)
+                db.session.commit()
+                return jsonify({"ok": False, "error": "No pudimos procesar el pago con tarjeta en este momento. Intentá nuevamente."}), 502
+
+        # Si eligió Mercado Pago (cuenta / redirección Checkout Pro)
+        if payment_method == "MERCADOPAGO" and mp_access_token:
             try:
                 import mercadopago
 
