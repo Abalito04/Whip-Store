@@ -128,6 +128,11 @@
               </label>
               <div class="pay-acc-body">
                 {% if MP_PUBLIC_KEY %}
+                  {% if MP_PUBLIC_KEY.startswith('TEST-') %}
+                    <div style="margin-bottom:10px; padding:10px 12px; border-radius:8px; background:#fffbeb; border:1px solid #fde68a; color:#92400e; font-size:12px; line-height:1.45;">
+                      🧪 <strong>Modo Prueba (Sandbox):</strong> Tu <code>MP_PUBLIC_KEY</code> es de prueba (<code>TEST-...</code>), por lo que Mercado Pago <strong>rechaza tarjetas reales</strong> y solo reconoce <a href="https://www.mercadopago.com.ar/developers/es/docs/your-integrations/test/cards" target="_blank" rel="noopener" style="text-decoration:underline; font-weight:700;">tarjetas de prueba</a>. Para cobrar tarjetas reales usá las <strong>Credenciales de Producción</strong> (<code>APP_USR-...</code>).
+                    </div>
+                  {% endif %}
                   <div id="cardBrickLoading" style="font-size:12.5px; color:#6b7280; padding:10px 0;">Cargando formulario seguro de tarjeta...</div>
                   <div id="cardPaymentBrick_container"></div>
                 {% else %}
@@ -136,14 +141,54 @@
                   </div>
                 {% endif %}
                 <div style="margin-top:12px; padding-top:10px; border-top:1px solid #e5e7eb;">
-                  <div style="font-size:11.5px; color:#4b5563; font-weight:600;">Tarjetas procesadas de forma segura por Mercado Pago:</div>
-                  <div class="mp-brands-row">
-                    <span class="mp-brand-chip">VISA</span>
-                    <span class="mp-brand-chip">MASTERCARD</span>
-                    <span class="mp-brand-chip">AMEX</span>
-                    <span class="mp-brand-chip">NARANJA X</span>
-                    <span class="mp-brand-chip">CABAL</span>
-                    <span class="mp-brand-chip">MAESTRO</span>
+                  <div style="font-size:11.5px; color:#4b5563; font-weight:600;">Tarjetas aceptadas por Mercado Pago:</div>
+                  <div class="mp-brands-row" aria-label="Tarjetas aceptadas">
+                    <!-- VISA -->
+                    <span class="mp-brand-logo" title="Visa">
+                      <svg viewBox="0 0 48 30" xmlns="http://www.w3.org/2000/svg">
+                        <rect width="48" height="30" fill="#1A1F71"/>
+                        <text x="24" y="20" text-anchor="middle" fill="#FFFFFF" font-family="Arial, sans-serif" font-weight="900" font-style="italic" font-size="13.5" letter-spacing="0.5">VISA</text>
+                      </svg>
+                    </span>
+                    <!-- MASTERCARD -->
+                    <span class="mp-brand-logo" title="Mastercard">
+                      <svg viewBox="0 0 48 30" xmlns="http://www.w3.org/2000/svg">
+                        <rect width="48" height="30" fill="#FFFFFF"/>
+                        <circle cx="19" cy="15" r="8.5" fill="#EB001B"/>
+                        <circle cx="29" cy="15" r="8.5" fill="#F79E1B" fill-opacity="0.9"/>
+                      </svg>
+                    </span>
+                    <!-- AMEX -->
+                    <span class="mp-brand-logo" title="American Express">
+                      <svg viewBox="0 0 48 30" xmlns="http://www.w3.org/2000/svg">
+                        <rect width="48" height="30" fill="#006FCF"/>
+                        <text x="24" y="19" text-anchor="middle" fill="#FFFFFF" font-family="Arial, sans-serif" font-weight="900" font-size="10.5" letter-spacing="0.4">AMEX</text>
+                      </svg>
+                    </span>
+                    <!-- NARANJA X -->
+                    <span class="mp-brand-logo" title="Naranja X">
+                      <svg viewBox="0 0 48 30" xmlns="http://www.w3.org/2000/svg">
+                        <rect width="48" height="30" fill="#FFFFFF"/>
+                        <text x="24" y="20" text-anchor="middle" fill="#FF5000" font-family="Arial, sans-serif" font-weight="900" font-size="14">NX</text>
+                      </svg>
+                    </span>
+                    <!-- CABAL -->
+                    <span class="mp-brand-logo" title="Cabal">
+                      <svg viewBox="0 0 48 30" xmlns="http://www.w3.org/2000/svg">
+                        <rect width="48" height="30" fill="#FFFFFF"/>
+                        <polygon points="15,15 21,9 27,15 21,21" fill="#0055A5"/>
+                        <polygon points="21,15 27,9 33,15 27,21" fill="#38BDF8" fill-opacity="0.85"/>
+                        <text x="24" y="27" text-anchor="middle" fill="#0055A5" font-family="Arial, sans-serif" font-weight="800" font-size="5.5" letter-spacing="0.5">CABAL</text>
+                      </svg>
+                    </span>
+                    <!-- MAESTRO -->
+                    <span class="mp-brand-logo" title="Maestro">
+                      <svg viewBox="0 0 48 30" xmlns="http://www.w3.org/2000/svg">
+                        <rect width="48" height="30" fill="#FFFFFF"/>
+                        <circle cx="19" cy="15" r="8.5" fill="#EB001B"/>
+                        <circle cx="29" cy="15" r="8.5" fill="#00A2E5" fill-opacity="0.88"/>
+                      </svg>
+                    </span>
                   </div>
                 </div>
               </div>
@@ -425,17 +470,21 @@
         }
         const bricksBuilder = mpInstance.bricks();
         const emailVal = (document.getElementById("coEmail")?.value || "").trim();
+        const initObj = { amount: currentCardTotal };
+        if (emailVal) {
+          initObj.payer = { email: emailVal };
+        }
         cardBrickController = await bricksBuilder.create("cardPayment", "cardPaymentBrick_container", {
-          initialization: {
-            amount: currentCardTotal,
-            payer: emailVal ? { email: emailVal } : {},
-          },
+          initialization: initObj,
           customization: {
             visual: {
               hidePaymentButton: true,
               hideFormTitle: true,
             },
             paymentMethods: {
+              types: {
+                included: ["credit_card", "debit_card", "prepaid_card"],
+              },
               maxInstallments: 6,
               minInstallments: 1,
             },
