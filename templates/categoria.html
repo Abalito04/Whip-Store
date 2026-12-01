@@ -60,7 +60,7 @@
         {% include "_product_card.html" %}
       {% endfor %}
     </div>
-    <div id="catCatalogPagination" style="margin-top:26px; padding-top:18px; border-top:1px solid #e5e7eb; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; font-size:13px; color:#6b7280;"></div>
+    <div id="catCatalogPagination" class="catalog-pagination"></div>
   {% endif %}
 </div>
 {% endblock %}
@@ -72,10 +72,17 @@
     const pagWrap = document.getElementById("catCatalogPagination");
     if (!grid || !pagWrap) return;
 
-    const PAGE_SIZE = 8;
+    const PAGE_SIZE = 10;
     const cards = Array.from(grid.children);
     let currentPage = 1;
     const totalPages = Math.max(1, Math.ceil(cards.length / PAGE_SIZE));
+
+    function getCompactPages(curr, total) {
+      if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+      if (curr <= 4) return [1, 2, 3, 4, 5, "…", total];
+      if (curr >= total - 3) return [1, "…", total - 4, total - 3, total - 2, total - 1, total];
+      return [1, "…", curr - 1, curr, curr + 1, "…", total];
+    }
 
     function renderPage(scrollToTop = false) {
       if (currentPage < 1) currentPage = 1;
@@ -89,17 +96,26 @@
 
       const from = start + 1;
       const to = Math.min(end, cards.length);
-      let numsHtml = "";
-      for (let i = 1; i <= totalPages; i++) {
-        numsHtml += `<button type="button" class="pill-btn ${i === currentPage ? "active" : ""}" data-page="${i}" style="min-width:34px; height:34px; padding:0 11px; font-size:12.5px;">${i}</button>`;
+      let controlsHtml = "";
+      if (totalPages > 1) {
+        const numsHtml = getCompactPages(currentPage, totalPages)
+          .map((item) =>
+            item === "…"
+              ? `<span class="pag-ellipsis" aria-hidden="true">…</span>`
+              : `<button type="button" class="pag-num ${item === currentPage ? "active" : ""}" data-page="${item}">${item}</button>`
+          )
+          .join("");
+        controlsHtml = `
+          <nav class="pag-controls" aria-label="Paginación de productos">
+            <button type="button" class="pag-nav" data-page="${currentPage - 1}" ${currentPage <= 1 ? "disabled" : ""} aria-label="Página anterior">‹ <span class="pag-nav-lbl">Anterior</span></button>
+            ${numsHtml}
+            <button type="button" class="pag-nav" data-page="${currentPage + 1}" ${currentPage >= totalPages ? "disabled" : ""} aria-label="Página siguiente"><span class="pag-nav-lbl">Siguiente</span> ›</button>
+          </nav>
+        `;
       }
       pagWrap.innerHTML = `
         <span>Mostrando <strong>${from}–${to}</strong> de <strong>${cards.length}</strong> productos</span>
-        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-          <button type="button" class="btn btn-outline" data-page="${currentPage - 1}" style="height:34px; padding:0 12px; font-size:12.5px;" ${currentPage <= 1 ? "disabled" : ""}>← Anterior</button>
-          ${numsHtml}
-          <button type="button" class="btn btn-outline" data-page="${currentPage + 1}" style="height:34px; padding:0 12px; font-size:12.5px;" ${currentPage >= totalPages ? "disabled" : ""}>Siguiente →</button>
-        </div>
+        ${controlsHtml}
       `;
       pagWrap.querySelectorAll("button[data-page]").forEach((btn) => {
         btn.addEventListener("click", () => {

@@ -1088,17 +1088,36 @@
       } else {
         const from = startIdx + 1;
         const to = Math.min(startIdx + state.stockPageSize, list.length);
-        let pageBtns = "";
-        for (let i = 1; i <= totalPages; i++) {
-          pageBtns += `<button type="button" class="pill-btn ${i === state.stockPage ? "active" : ""}" style="min-width:32px; height:30px; padding:0 10px; font-size:12px;" onclick="window.WhipPOS.setStockPage(${i})">${i}</button>`;
+        const curr = state.stockPage;
+        const compactItems =
+          totalPages <= 7
+            ? Array.from({ length: totalPages }, (_, i) => i + 1)
+            : curr <= 4
+            ? [1, 2, 3, 4, 5, "…", totalPages]
+            : curr >= totalPages - 3
+            ? [1, "…", totalPages - 4, totalPages - 3, totalPages - 2, totalPages - 1, totalPages]
+            : [1, "…", curr - 1, curr, curr + 1, "…", totalPages];
+
+        let controlsHtml = "";
+        if (totalPages > 1) {
+          const pageBtns = compactItems
+            .map((item) =>
+              item === "…"
+                ? `<span style="min-width:22px; text-align:center; color:#9ca3af; font-weight:800; font-size:12.5px; user-select:none;">…</span>`
+                : `<button type="button" class="pill-btn ${item === curr ? "active" : ""}" style="min-width:30px; height:30px; padding:0 8px; font-size:12px; border-radius:8px; border:${item === curr ? "none" : "1px solid transparent"}; background:${item === curr ? "#111" : "transparent"}; color:${item === curr ? "#fff" : "#374151"};" onclick="window.WhipPOS.setStockPage(${item})">${item}</button>`
+            )
+            .join("");
+          controlsHtml = `
+            <div style="display:inline-flex; align-items:center; gap:4px; background:#f8f9fa; padding:4px; border-radius:10px; border:1px solid #e5e7eb;">
+              <button type="button" class="btn btn-outline" style="height:30px; padding:0 10px; font-size:12px; border:none; background:transparent;" ${curr <= 1 ? "disabled" : ""} onclick="window.WhipPOS.setStockPage(${curr - 1})">‹ Anterior</button>
+              ${pageBtns}
+              <button type="button" class="btn btn-outline" style="height:30px; padding:0 10px; font-size:12px; border:none; background:transparent;" ${curr >= totalPages ? "disabled" : ""} onclick="window.WhipPOS.setStockPage(${curr + 1})">Siguiente ›</button>
+            </div>
+          `;
         }
         pagWrap.innerHTML = `
           <span>Mostrando <strong>${from}–${to}</strong> de <strong>${list.length}</strong> productos</span>
-          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-            <button type="button" class="btn btn-outline" style="height:30px; padding:0 10px; font-size:12px;" ${state.stockPage <= 1 ? "disabled" : ""} onclick="window.WhipPOS.setStockPage(${state.stockPage - 1})">← Anterior</button>
-            ${pageBtns}
-            <button type="button" class="btn btn-outline" style="height:30px; padding:0 10px; font-size:12px;" ${state.stockPage >= totalPages ? "disabled" : ""} onclick="window.WhipPOS.setStockPage(${state.stockPage + 1})">Siguiente →</button>
-          </div>
+          ${controlsHtml}
         `;
       }
     }
