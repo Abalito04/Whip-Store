@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% set _seo_imgs = product.images_json or ['/static/images/cat-cascos.jpg'] %}
 {% set _seo_img = _seo_imgs[0] if _seo_imgs[0].startswith('http') else (SITE_URL ~ _seo_imgs[0]) %}
-{% set _seo_desc = (product.brand ~ ' ' ~ product.name ~ ' — ' ~ (product.price|ars) ~ '. ' ~ (product.description or 'Stock real en Whip Store Argentina. Envíos a todo el país por Correo Argentino.'))[:160] %}
+{% set _seo_desc = (product.brand ~ ' ' ~ product.name ~ ' — ' ~ (product.price|ars) ~ '. ' ~ (product.description or 'Stock real en Whip Store Argentina. Envíos a todo el país por Andreani.'))[:160] %}
 {% block title %}{{ product.name }} | Whip Store{% endblock %}
 {% block meta_description %}{{ _seo_desc }}{% endblock %}
 {% block og_type %}product{% endblock %}
@@ -112,10 +112,10 @@
         <span>📍 Despacho desde Santa Rosa, La Pampa</span>
       </div>
 
-      <!-- CALCULADOR DE ENVÍO CORREO ARGENTINO -->
+      <!-- CALCULADOR DE ENVÍO ANDREANI -->
       <div class="shipping-box">
         <div style="display:flex; justify-content:space-between; align-items:center; font-size:13.5px; font-weight:800;">
-          <span>🚚 Calculá tu envío (Correo Argentino)</span>
+          <span>🚚 Calculá tu envío (Andreani)</span>
           <span style="font-size:11px; font-weight:700; color:#6b7280;">Origen: CP 6300</span>
         </div>
         <form id="shippingCalcForm" class="shipping-form">
@@ -353,7 +353,7 @@
     document.getElementById("pdpAddToCartBtn").addEventListener("click", () => addSelectedVariant(false));
     document.getElementById("pdpBuyNowBtn").addEventListener("click", () => addSelectedVariant(true));
 
-    // Calculador de envío Correo Argentino (desde Santa Rosa, La Pampa)
+    // Calculador de envío Andreani (desde Santa Rosa, La Pampa)
     document.getElementById("shippingCalcForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const cp = document.getElementById("shippingCpInput").value.replace(/\D/g, "");
@@ -364,7 +364,7 @@
         return;
       }
       box.style.display = "block";
-      box.innerHTML = `<div style="font-size:12.5px; color:#6b7280;">Cotizando envío por Correo Argentino...</div>`;
+      box.innerHTML = `<div style="font-size:12.5px; color:#6b7280;">Cotizando envío por Andreani...</div>`;
       try {
         const res = await fetch(`/api/shipping/quote?cp=${encodeURIComponent(cp)}`);
         const data = await res.json();

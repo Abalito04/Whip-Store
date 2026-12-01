@@ -7,7 +7,10 @@ import re
 import time
 import uuid
 from datetime import datetime, timedelta
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
+from urllib.request import Request as UrlRequest, urlopen
+import base64
+import json as _json
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.utils import secure_filename
 from flask import Flask, Response, jsonify, redirect, render_template, request, send_file, session
@@ -45,52 +48,135 @@ TRANSFERENCIA_TITULAR = os.environ.get("TRANSFERENCIA_TITULAR", "Whip Helmets Ar
 TRANSFERENCIA_CUIL = os.environ.get("TRANSFERENCIA_CUIL", "").strip()
 TRANSFER_DISCOUNT_PCT = 15
 
+ANDREANI_ENV = os.environ.get("ANDREANI_ENV", "prod").strip().lower()
+ANDREANI_BASE_URL = (
+    "https://apisqa.andreani.com" if ANDREANI_ENV in ("qa", "sandbox", "test") else "https://apis.andreani.com"
+)
+_ANDREANI_TOKEN_CACHE = {"token": "", "expires_at": 0.0}
 
-def calculate_correo_argentino_quotes(postal_code):
-    """Cotizador de envíos Correo Argentino desde Santa Rosa, La Pampa (CP 6300)."""
+
+def _get_andreani_token():
+    user = os.environ.get("ANDREANI_USER", "").strip()
+    pwd = os.environ.get("ANDREANI_PASSWORD", "").strip()
+    if not user or not pwd:
+        return ""
+    now = time.time()
+    if _ANDREANI_TOKEN_CACHE["token"] and now < _ANDREANI_TOKEN_CACHE["expires_at"]:
+        return _ANDREANI_TOKEN_CACHE["token"]
+    try:
+        cred = base64.b64encode(f"{user}:{pwd}".encode("utf-8")).decode("ascii")
+        req = UrlRequest(f"{ANDREANI_BASE_URL}/login", headers={"Authorization": f"Basic {cred}"})
+        with urlopen(req, timeout=4) as resp:
+            tok = resp.headers.get("x-authorization-token") or ""
+            if not tok:
+                body = _json.loads(resp.read().decode("utf-8") or "{}")
+                tok = str(body.get("token") or "")
+            if tok:
+                _ANDREANI_TOKEN_CACHE["token"] = tok
+                _ANDREANI_TOKEN_CACHE["expires_at"] = now + 3600 * 12
+                return tok
+    except Exception as exc:
+        print(f"Aviso autenticando Andreani API: {exc}")
+    return ""
+
+
+def _fetch_andreani_live_tariff(cp_str, contrato, cliente, kilos=2.0, volumen=31000, valor_declarado=180000):
+    params = urlencode(
+        {
+            "cpDestino": cp_str,
+            "contrato": contrato,
+            "cliente": cliente,
+            "bultos[0][kilos]": kilos,
+            "bultos[0][volumen]": volumen,
+            "bultos[0][valorDeclarado]": int(valor_declarado),
+        }
+    )
+    headers = {"Accept": "application/json"}
+    tok = _get_andreani_token()
+    if tok:
+        headers["x-authorization-token"] = tok
+    req = UrlRequest(f"{ANDREANI_BASE_URL}/v1/tarifas?{params}", headers=headers)
+    with urlopen(req, timeout=4) as resp:
+        payload = _json.loads(resp.read().decode("utf-8") or "{}")
+    con_iva = payload.get("tarifaConIva") or {}
+    total_raw = con_iva.get("total")
+    if total_raw is not None:
+        val = round(float(str(total_raw).replace(",", ".")))
+        if val > 0:
+            return val
+    return None
+
+
+def calculate_andreani_quotes(postal_code, kilos=2.0, volumen=31000, valor_declarado=180000):
+    """Cotizador de envíos Andreani desde Santa Rosa, La Pampa (CP 6300), con API real si hay credenciales."""
     cp_digits = re.sub(r"\D", "", str(postal_code or ""))
     if len(cp_digits) < 4:
         return None
-    cp_num = int(cp_digits[:4])
+    cp_str = cp_digits[:4]
+    cp_num = int(cp_str)
 
     if cp_num == 6300:
         zone = "Local (Santa Rosa, La Pampa)"
-        suc, dom, exp = 6800, 9200, None
-        eta_suc, eta_dom, eta_exp = "1 a 2 días hábiles", "1 a 2 días hábiles", ""
+        suc, dom, urg = 6900, 9400, None
+        eta_suc, eta_dom, eta_urg = "1 a 2 días hábiles", "1 a 2 días hábiles", ""
     elif (6000 <= cp_num <= 6999) or (8000 <= cp_num <= 8399) or (5700 <= cp_num <= 5999):
         zone = "Regional (La Pampa y alrededores)"
-        suc, dom, exp = 8500, 11400, 15900
-        eta_suc, eta_dom, eta_exp = "2 a 4 días hábiles", "2 a 4 días hábiles", "1 a 3 días hábiles"
+        suc, dom, urg = 8800, 11800, 16400
+        eta_suc, eta_dom, eta_urg = "2 a 4 días hábiles", "2 a 4 días hábiles", "1 a 3 días hábiles"
     elif (1000 <= cp_num <= 3299) or (5000 <= cp_num <= 5699) or (7000 <= cp_num <= 7699):
         zone = "Nacional Centro (Bs. As. / CABA / Cba / Sta Fe / Mza)"
-        suc, dom, exp = 10200, 13800, 18900
-        eta_suc, eta_dom, eta_exp = "3 a 5 días hábiles", "3 a 6 días hábiles", "2 a 4 días hábiles"
+        suc, dom, urg = 10500, 14200, 19400
+        eta_suc, eta_dom, eta_urg = "2 a 5 días hábiles", "3 a 5 días hábiles", "2 a 3 días hábiles"
     else:
         zone = "Nacional Larga Distancia (Patagonia / NOA / NEA)"
-        suc, dom, exp = 12600, 16500, 22800
-        eta_suc, eta_dom, eta_exp = "4 a 7 días hábiles", "5 a 8 días hábiles", "3 a 5 días hábiles"
+        suc, dom, urg = 12900, 16900, 23400
+        eta_suc, eta_dom, eta_urg = "4 a 7 días hábiles", "5 a 7 días hábiles", "3 a 5 días hábiles"
+
+    cliente = os.environ.get("ANDREANI_CLIENTE", "").strip()
+    contrato_dom = os.environ.get("ANDREANI_CONTRATO_DOMICILIO", "").strip()
+    contrato_suc = os.environ.get("ANDREANI_CONTRATO_SUCURSAL", "").strip()
+
+    live_used = False
+    if cliente and (contrato_dom or contrato_suc):
+        if contrato_suc:
+            try:
+                live_suc = _fetch_andreani_live_tariff(cp_str, contrato_suc, cliente, kilos, volumen, valor_declarado)
+                if live_suc:
+                    suc = live_suc
+                    live_used = True
+            except Exception as exc:
+                print(f"Aviso cotizando sucursal Andreani CP {cp_str}: {exc}")
+        if contrato_dom:
+            try:
+                live_dom = _fetch_andreani_live_tariff(cp_str, contrato_dom, cliente, kilos, volumen, valor_declarado)
+                if live_dom:
+                    dom = live_dom
+                    live_used = True
+                    urg = None
+            except Exception as exc:
+                print(f"Aviso cotizando domicilio Andreani CP {cp_str}: {exc}")
 
     options = [
         {
-            "code": "CA_SUCURSAL",
-            "name": "Correo Argentino — Clásico a Sucursal",
+            "code": "ANDREANI_SUCURSAL",
+            "name": "Andreani — Envío a Sucursal",
             "eta": eta_suc,
             "price": suc,
         },
         {
-            "code": "CA_DOMICILIO",
-            "name": "Correo Argentino — Clásico a Domicilio",
+            "code": "ANDREANI_DOMICILIO",
+            "name": "Andreani — Envío Estándar a Domicilio",
             "eta": eta_dom,
             "price": dom,
         },
     ]
-    if exp is not None:
+    if urg is not None and not live_used:
         options.append(
             {
-                "code": "CA_EXPRESO",
-                "name": "Correo Argentino — Expreso a Domicilio",
-                "eta": eta_exp,
-                "price": exp,
+                "code": "ANDREANI_URGENTE",
+                "name": "Andreani — Envío Prioritario a Domicilio",
+                "eta": eta_urg,
+                "price": urg,
             }
         )
     options.append(
@@ -103,8 +189,9 @@ def calculate_correo_argentino_quotes(postal_code):
     )
     return {
         "origin": f"{STORE_CITY} (CP {STORE_ORIGIN_CP})",
-        "postal_code": cp_digits[:4],
+        "postal_code": cp_str,
         "zone": zone,
+        "live_api": live_used,
         "options": options,
     }
 
@@ -497,7 +584,7 @@ def api_products():
 @app.route("/api/shipping/quote")
 def api_shipping_quote():
     cp = (request.args.get("cp") or "").strip()
-    quote = calculate_correo_argentino_quotes(cp)
+    quote = calculate_andreani_quotes(cp)
     if not quote:
         return jsonify({"ok": False, "error": "Ingresá un código postal válido de 4 dígitos (ej: 6300, 1425, 5000)."}), 400
     return jsonify({"ok": True, **quote})
@@ -631,8 +718,13 @@ def api_checkout():
         return jsonify({"ok": False, "error": items_err}), 400
 
     shipping_option = str(data.get("shipping_option") or "").strip().upper()
-    if shipping_option not in ("RETIRO_LOCAL", "CA_SUCURSAL", "CA_DOMICILIO", "CA_EXPRESO"):
-        return jsonify({"ok": False, "error": "Elegí si querés envío o retiro en sucursal."}), 400
+    if shipping_option not in (
+        "RETIRO_LOCAL",
+        "ANDREANI_SUCURSAL",
+        "ANDREANI_DOMICILIO",
+        "ANDREANI_URGENTE",
+    ):
+        return jsonify({"ok": False, "error": "Elegí si querés envío por Andreani o retiro en sucursal."}), 400
 
     is_pickup = shipping_option == "RETIRO_LOCAL"
     required_fields = [
@@ -661,7 +753,7 @@ def api_checkout():
             return jsonify({"ok": False, "error": "Completá todos los datos de la tarjeta para continuar."}), 400
 
     if not is_pickup:
-        quote = calculate_correo_argentino_quotes(data.get("postal_code"))
+        quote = calculate_andreani_quotes(data.get("postal_code"))
         if not quote:
             return jsonify({"ok": False, "error": "Ingresá un Código Postal válido de 4 dígitos."}), 400
 
@@ -865,7 +957,7 @@ def api_checkout():
                 if shipping_cost > 0:
                     mp_items.append(
                         {
-                            "title": "Envío Correo Argentino",
+                            "title": "Envío Andreani",
                             "quantity": 1,
                             "unit_price": float(shipping_cost),
                             "currency_id": "ARS",

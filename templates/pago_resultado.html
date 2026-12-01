@@ -9,7 +9,7 @@
       <h1 style="margin:6px 0 10px; font-size:26px;">¡Gracias por tu compra!</h1>
       <p style="font-size:14px; color:#4b5563; line-height:1.6; margin:0 0 20px;">
         Recibimos tu pago por Mercado Pago correctamente.
-        {% if order %}Tu pedido <strong>#{{ order.order_number }}</strong> por <strong>{{ order.total|ars }}</strong> ya está en preparación para despacho por Correo Argentino.{% endif %}
+        {% if order %}Tu pedido <strong>#{{ order.order_number }}</strong> por <strong>{{ order.total|ars }}</strong> ya está en preparación{% if order.shipping_address and 'Retiro' in order.shipping_address %} para retirar por nuestro local{% else %} para despacho por Andreani{% endif %}.{% endif %}
       </p>
     {% elif status == 'pendiente' %}
       <div style="font-size:48px; margin-bottom:10px;">⏳</div>

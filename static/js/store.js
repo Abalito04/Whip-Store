@@ -3,7 +3,7 @@
   const TRANSFER_DISCOUNT_PCT = 15;
 
   const ANNOUNCEMENTS = [
-    "🚚 Envíos a todo el país por Correo Argentino",
+    "🚚 Envíos a todo el país por Andreani",
     "💳 Hasta 3 CUOTAS SIN INTERÉS con todas las tarjetas",
     "💸 Descuento especial abonando por Transferencia o Efectivo",
   ];
