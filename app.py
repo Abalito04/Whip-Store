@@ -878,9 +878,6 @@ def api_checkout():
                         "name": new_order.customer_name,
                         "email": new_order.customer_email,
                     },
-                    "payment_methods": {
-                        "installments": 3,
-                    },
                     "external_reference": str(new_order.order_number),
                     "back_urls": {
                         "success": f"{base_url}/pago/exitoso",
