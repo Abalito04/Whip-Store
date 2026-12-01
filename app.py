@@ -62,6 +62,29 @@ _ANDREANI_WC_CACHE = {
     "branch_origin": "",
     "expires_at": 0.0,
 }
+_ANDREANI_QUOTE_CACHE = {}
+
+# Perfiles de bulto: "small" (antiparras / indumentaria -> escalón mínimo Andreani) vs "helmet" (cascos)
+SHIPPING_SPEC_SMALL = {
+    "tier": "small",
+    "quantity": 1,
+    "width": 15.0,
+    "height": 4.0,
+    "depth": 20.0,
+    "kilos": 0.25,
+    "volumen": 1200,
+    "valor_declarado": 5000,
+}
+SHIPPING_SPEC_HELMET = {
+    "tier": "helmet",
+    "quantity": 1,
+    "width": 29.0,
+    "height": 29.0,
+    "depth": 38.0,
+    "kilos": 2.0,
+    "volumen": 31958,
+    "valor_declarado": 180000,
+}
 
 
 def _get_andreani_wc_session(credential_id, force_refresh=False):
@@ -131,8 +154,16 @@ def _get_andreani_wc_session(credential_id, force_refresh=False):
     return _ANDREANI_WC_CACHE
 
 
-def _fetch_andreani_wc_rates(cp_str, credential_id, kilos=1.8, valor_declarado=180000):
+def _fetch_andreani_wc_rates(cp_str, credential_id, spec=None):
     """Cotiza en tiempo real contra Andreani Emprendedores y PyMEs usando el Credential ID de WooCommerce."""
+    sp = spec or SHIPPING_SPEC_HELMET
+    qty = max(1, int(sp.get("quantity") or 1))
+    unit_price = max(1000, int(round(float(sp.get("valor_declarado") or 5000) / qty)))
+    width = float(sp.get("width") or 29.0)
+    height = float(sp.get("height") or 29.0)
+    depth = float(sp.get("depth") or 38.0)
+    grams = max(200, int(round(float(sp.get("kilos") or 1.8) * 1000)))
+
     for attempt in range(2):
         sess = _get_andreani_wc_session(credential_id, force_refresh=(attempt > 0))
         endpoint_path = (
@@ -144,13 +175,13 @@ def _fetch_andreani_wc_rates(cp_str, credential_id, kilos=1.8, valor_declarado=1
             "force_bigger": False,
             "products": [
                 {
-                    "quantity": 1,
-                    "price": max(1000, int(valor_declarado)),
+                    "quantity": qty,
+                    "price": unit_price,
                     "dimensions": {
-                        "width": 29.0,
-                        "height": 29.0,
-                        "depth": 38.0,
-                        "grams": max(200, int(round(float(kilos) * 1000))),
+                        "width": width,
+                        "height": height,
+                        "depth": depth,
+                        "grams": grams,
                     },
                 }
             ],
@@ -251,29 +282,89 @@ def _fetch_andreani_live_tariff(cp_str, contrato, cliente, kilos=2.0, volumen=31
     return None
 
 
-def calculate_andreani_quotes(postal_code, kilos=2.0, volumen=31000, valor_declarado=180000):
-    """Cotizador de envíos Andreani desde Santa Rosa, La Pampa (CP 6300), con API real si hay credenciales."""
+def _resolve_shipping_spec_for_product(product):
+    if not product:
+        return dict(SHIPPING_SPEC_HELMET)
+    cat_slug = (product.category.slug if product.category else "").strip().lower()
+    if cat_slug in ("antiparras", "indumentaria"):
+        return dict(SHIPPING_SPEC_SMALL)
+    spec = dict(SHIPPING_SPEC_HELMET)
+    spec["valor_declarado"] = max(10000, int(product.price or 180000))
+    return spec
+
+
+def _resolve_shipping_spec_from_variants(variant_qty_map):
+    if not variant_qty_map:
+        return dict(SHIPPING_SPEC_HELMET)
+    variants = ProductVariant.query.filter(ProductVariant.id.in_(sorted(variant_qty_map.keys()))).all()
+    if not variants:
+        return dict(SHIPPING_SPEC_HELMET)
+
+    helmet_units = 0
+    helmet_value = 0
+    has_only_small = True
+    for v in variants:
+        if not v.product:
+            continue
+        qty = max(1, int(variant_qty_map.get(v.id, 1)))
+        cat_slug = (v.product.category.slug if v.product.category else "").strip().lower()
+        if cat_slug not in ("antiparras", "indumentaria"):
+            has_only_small = False
+            helmet_units += qty
+            helmet_value += int(v.product.price or 0) * qty
+
+    if has_only_small:
+        return dict(SHIPPING_SPEC_SMALL)
+
+    spec = dict(SHIPPING_SPEC_HELMET)
+    spec["quantity"] = max(1, helmet_units)
+    spec["valor_declarado"] = max(10000, helmet_value or 180000)
+    return spec
+
+
+def calculate_andreani_quotes(postal_code, spec=None):
+    """Cotizador de envíos Andreani desde Santa Rosa, La Pampa (CP 6300), diferenciando paquete chico vs casco."""
     cp_digits = re.sub(r"\D", "", str(postal_code or ""))
     if len(cp_digits) < 4:
         return None
     cp_str = cp_digits[:4]
     cp_num = int(cp_str)
 
+    sp = dict(spec or SHIPPING_SPEC_HELMET)
+    is_small = sp.get("tier") == "small"
+    qty = max(1, int(sp.get("quantity") or 1))
+    kilos = float(sp.get("kilos") or (0.25 if is_small else 2.0)) * qty
+    volumen = int(sp.get("volumen") or (1200 if is_small else 31958)) * qty
+    valor_declarado = int(sp.get("valor_declarado") or (5000 if is_small else 180000))
+
+    now_ts = time.time()
+    cache_key = (
+        cp_str,
+        sp.get("tier", "helmet"),
+        qty,
+        valor_declarado,
+        bool(os.environ.get("ANDREANI_CREDENTIAL_ID", "").strip()),
+        bool(os.environ.get("ANDREANI_CLIENTE", "").strip()),
+    )
+    cached_entry = _ANDREANI_QUOTE_CACHE.get(cache_key)
+    if cached_entry and now_ts < cached_entry["expires_at"]:
+        return dict(cached_entry["data"])
+
     if cp_num == 6300:
         zone = "Local (Santa Rosa, La Pampa)"
-        suc, dom, urg = 6900, 9400, None
+        suc, dom, urg = (5200, 7200, None) if is_small else (6900, 9400, None)
         eta_suc, eta_dom, eta_urg = "1 a 2 días hábiles", "1 a 2 días hábiles", ""
     elif (6000 <= cp_num <= 6999) or (8000 <= cp_num <= 8399) or (5700 <= cp_num <= 5999):
         zone = "Regional (La Pampa y alrededores)"
-        suc, dom, urg = 8800, 11800, 16400
+        suc, dom, urg = (6800, 9200, 12900) if is_small else (8800, 11800, 16400)
         eta_suc, eta_dom, eta_urg = "2 a 4 días hábiles", "2 a 4 días hábiles", "1 a 3 días hábiles"
     elif (1000 <= cp_num <= 3299) or (5000 <= cp_num <= 5699) or (7000 <= cp_num <= 7699):
         zone = "Nacional Centro (Bs. As. / CABA / Cba / Sta Fe / Mza)"
-        suc, dom, urg = 10500, 14200, 19400
+        suc, dom, urg = (8200, 11200, 15200) if is_small else (10500, 14200, 19400)
         eta_suc, eta_dom, eta_urg = "2 a 5 días hábiles", "3 a 5 días hábiles", "2 a 3 días hábiles"
     else:
         zone = "Nacional Larga Distancia (Patagonia / NOA / NEA)"
-        suc, dom, urg = 12900, 16900, 23400
+        suc, dom, urg = (10200, 13500, 18500) if is_small else (12900, 16900, 23400)
         eta_suc, eta_dom, eta_urg = "4 a 7 días hábiles", "5 a 7 días hábiles", "3 a 5 días hábiles"
 
     credential_id = os.environ.get("ANDREANI_CREDENTIAL_ID", "").strip()
@@ -284,7 +375,7 @@ def calculate_andreani_quotes(postal_code, kilos=2.0, volumen=31000, valor_decla
     live_used = False
     if credential_id:
         try:
-            wc_rates = _fetch_andreani_wc_rates(cp_str, credential_id, kilos=kilos, valor_declarado=valor_declarado)
+            wc_rates = _fetch_andreani_wc_rates(cp_str, credential_id, spec=sp)
             if wc_rates:
                 if wc_rates.get("sucursal"):
                     suc = wc_rates["sucursal"]
@@ -345,13 +436,16 @@ def calculate_andreani_quotes(postal_code, kilos=2.0, volumen=31000, valor_decla
             "price": 0,
         }
     )
-    return {
+    result = {
         "origin": f"{STORE_CITY} (CP {STORE_ORIGIN_CP})",
         "postal_code": cp_str,
         "zone": zone,
+        "package_tier": sp.get("tier", "helmet"),
         "live_api": live_used,
         "options": options,
     }
+    _ANDREANI_QUOTE_CACHE[cache_key] = {"data": result, "expires_at": now_ts + 600}
+    return dict(result)
 
 app = Flask(__name__)
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
@@ -742,7 +836,31 @@ def api_products():
 @app.route("/api/shipping/quote")
 def api_shipping_quote():
     cp = (request.args.get("cp") or "").strip()
-    quote = calculate_andreani_quotes(cp)
+    items_raw = (request.args.get("items") or "").strip()
+    prod_id_raw = (request.args.get("product_id") or "").strip()
+    tier_raw = (request.args.get("tier") or "").strip().lower()
+
+    spec = None
+    if items_raw:
+        parsed_map = {}
+        for chunk in items_raw.split(",")[:30]:
+            if ":" in chunk:
+                v_s, q_s = chunk.split(":", 1)
+                try:
+                    vid_i, qty_i = int(v_s), int(q_s)
+                    if vid_i > 0 and 0 < qty_i <= 20:
+                        parsed_map[vid_i] = parsed_map.get(vid_i, 0) + qty_i
+                except ValueError:
+                    pass
+        if parsed_map:
+            spec = _resolve_shipping_spec_from_variants(parsed_map)
+    elif prod_id_raw.isdigit():
+        prod = db.session.get(Product, int(prod_id_raw))
+        spec = _resolve_shipping_spec_for_product(prod)
+    elif tier_raw == "small":
+        spec = dict(SHIPPING_SPEC_SMALL)
+
+    quote = calculate_andreani_quotes(cp, spec=spec)
     if not quote:
         return jsonify({"ok": False, "error": "Ingresá un código postal válido de 4 dígitos (ej: 6300, 1425, 5000)."}), 400
     return jsonify({"ok": True, **quote})
@@ -911,7 +1029,8 @@ def api_checkout():
             return jsonify({"ok": False, "error": "Completá todos los datos de la tarjeta para continuar."}), 400
 
     if not is_pickup:
-        quote = calculate_andreani_quotes(data.get("postal_code"))
+        ship_spec = _resolve_shipping_spec_from_variants(merged_qty)
+        quote = calculate_andreani_quotes(data.get("postal_code"), spec=ship_spec)
         if not quote:
             return jsonify({"ok": False, "error": "Ingresá un Código Postal válido de 4 dígitos."}), 400
 

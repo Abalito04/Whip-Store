@@ -366,7 +366,7 @@
       box.style.display = "block";
       box.innerHTML = `<div style="font-size:12.5px; color:#6b7280;">Cotizando envío por Andreani...</div>`;
       try {
-        const res = await fetch(`/api/shipping/quote?cp=${encodeURIComponent(cp)}`);
+        const res = await fetch(`/api/shipping/quote?cp=${encodeURIComponent(cp)}&product_id=${encodeURIComponent(product.id)}`);
         const data = await res.json();
         if (!data.ok) {
           box.innerHTML = `<div style="color:#e63946; font-size:12.5px; font-weight:700;">${data.error}</div>`;

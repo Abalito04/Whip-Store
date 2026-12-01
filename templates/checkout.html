@@ -476,7 +476,9 @@
       }
       listEl.innerHTML = `Cotizando Andreani...`;
       try {
-        const res = await fetch(`/api/shipping/quote?cp=${encodeURIComponent(cp)}`);
+        const cartForQuote = window.WhipStore.getCart();
+        const itemsParam = cartForQuote.map((i) => `${i.variant_id}:${i.quantity}`).join(",");
+        const res = await fetch(`/api/shipping/quote?cp=${encodeURIComponent(cp)}&items=${encodeURIComponent(itemsParam)}`);
         const data = await res.json();
         if (!data.ok) {
           listEl.innerHTML = `<span style="color:#e63946; font-weight:700;">${data.error}</span>`;
