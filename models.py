@@ -66,7 +66,7 @@ class Product(db.Model):
 
     @property
     def installment_price(self):
-        return round(self.price / 6)
+        return round(self.price / 3)
 
     @property
     def transfer_price(self):

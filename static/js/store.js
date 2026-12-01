@@ -4,7 +4,7 @@
 
   const ANNOUNCEMENTS = [
     "🚚 Envíos a todo el país por Correo Argentino",
-    "💳 Hasta 6 CUOTAS SIN INTERÉS con todas las tarjetas",
+    "💳 Hasta 3 CUOTAS SIN INTERÉS con todas las tarjetas",
     "💸 Descuento especial abonando por Transferencia o Efectivo",
   ];
 
@@ -128,7 +128,7 @@
         <div style="text-align:center; padding: 48px 16px;">
           <div style="font-size:36px; margin-bottom:10px;">🛍️</div>
           <p style="font-weight:800; margin:0 0 6px;">Tu carrito está vacío</p>
-          <p style="font-size:13px; color:#6b7280; margin:0 0 20px;">Elegí tu casco favorito y aprovechá hasta 6 cuotas sin interés.</p>
+          <p style="font-size:13px; color:#6b7280; margin:0 0 20px;">Elegí tu casco favorito y aprovechá hasta 3 cuotas sin interés.</p>
           <button type="button" class="btn btn-dark" onclick="window.WhipStore.closeCart()">Seguir comprando</button>
         </div>
       `;

@@ -793,7 +793,7 @@ def api_checkout():
                     "transaction_amount": float(total),
                     "token": str(card_data.get("token") or "").strip(),
                     "description": f"Whip Store — Pedido #{new_order.order_number}",
-                    "installments": max(1, min(12, int(card_data.get("installments") or 1))),
+                    "installments": max(1, min(3, int(card_data.get("installments") or 1))),
                     "payment_method_id": str(card_data.get("payment_method_id") or "").strip(),
                     "external_reference": str(new_order.order_number),
                     "statement_descriptor": "WHIP STORE",
@@ -877,6 +877,9 @@ def api_checkout():
                     "payer": {
                         "name": new_order.customer_name,
                         "email": new_order.customer_email,
+                    },
+                    "payment_methods": {
+                        "installments": 3,
                     },
                     "external_reference": str(new_order.order_number),
                     "back_urls": {
@@ -1593,7 +1596,7 @@ def _build_import_template_bytes():
         ("costo_neto / iva_pct", "Costo unitario de factura y % de IVA (21 si es Factura A/+imp, 0 si ya es costo final)."),
         ("costo_compra", "Calculado automático: Costo Neto + IVA."),
         ("margen_pct", "MODIFICABLE (celda verde): % de ganancia a sumar sobre costo_compra (ej: 100 duplica el costo)."),
-        ("precio_lista", "Calculado automático (o podés escribir un número fijo encima): Precio Lista / 6 cuotas."),
+        ("precio_lista", "Calculado automático (o podés escribir un número fijo encima): Precio Lista / 3 cuotas."),
         ("dto_efectivo_pct", "MODIFICABLE (celda verde): % de descuento para Efectivo / Transferencia (por defecto 15)."),
         ("precio_efectivo", "Calculado automático: Precio contado / transferencia."),
         ("stock_s / m / l / xl / xxl", "Unidades disponibles por talle estándar."),
