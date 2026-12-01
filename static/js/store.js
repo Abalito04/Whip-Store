@@ -54,9 +54,14 @@
       };
     }
 
+    const resolvedCashPrice =
+      Number(item.cash_price) > 0 ? Number(item.cash_price) : Number(item.price) || 0;
+
     if (existing) {
       existing.quantity = nextQty;
       existing.max_stock = item.max_stock;
+      existing.price = Number(item.price) || existing.price;
+      existing.cash_price = resolvedCashPrice;
     } else {
       cart.push({
         product_id: item.product_id,
@@ -65,7 +70,8 @@
         slug: item.slug,
         size: item.size,
         color: item.color,
-        price: item.price,
+        price: Number(item.price) || 0,
+        cash_price: resolvedCashPrice,
         image: item.image,
         max_stock: item.max_stock,
         quantity: item.quantity || 1,
@@ -164,11 +170,42 @@
       )
       .join("");
 
-    const transferTotal = Math.round(subtotal * (1 - TRANSFER_DISCOUNT_PCT / 100));
+    const transferTotal = cart.reduce(
+      (acc, i) => acc + (Number(i.cash_price) > 0 ? Number(i.cash_price) : Number(i.price)) * i.quantity,
+      0
+    );
     const subEl = document.getElementById("cartSubtotal");
     const trEl = document.getElementById("cartTransferTotal");
     if (subEl) subEl.textContent = formatARS(subtotal);
     if (trEl) trEl.textContent = formatARS(transferTotal);
+  }
+
+  async function syncCartPrices() {
+    const cart = getCart();
+    if (!cart.length) return cart;
+    try {
+      const vids = cart.map((i) => i.variant_id).filter(Boolean).join(",");
+      const res = await fetch(`/api/cart/prices?vids=${encodeURIComponent(vids)}`);
+      const data = await res.json();
+      if (data && data.ok && data.prices) {
+        let changed = false;
+        cart.forEach((item) => {
+          const info = data.prices[String(item.variant_id)];
+          if (info) {
+            if (item.price !== info.price || item.cash_price !== info.cash_price) {
+              item.price = info.price;
+              item.cash_price = info.cash_price;
+              changed = true;
+            }
+          }
+        });
+        if (changed) {
+          localStorage.setItem(CART_KEY, JSON.stringify(cart));
+          renderCartUI();
+        }
+      }
+    } catch {}
+    return cart;
   }
 
   // Topbar rotation
@@ -315,6 +352,7 @@
       size: activeSizeBtn.dataset.size,
       color: activeSizeBtn.dataset.color,
       price: Number(btn.dataset.price),
+      cash_price: Number(btn.dataset.cashPrice) || Number(btn.dataset.price),
       image: btn.dataset.image,
       max_stock: Number(activeSizeBtn.dataset.stock),
       quantity: 1,
@@ -338,6 +376,7 @@
       size: activeSizeBtn.dataset.size,
       color: activeSizeBtn.dataset.color,
       price: Number(btn.dataset.price),
+      cash_price: Number(btn.dataset.cashPrice) || Number(btn.dataset.price),
       image: btn.dataset.image,
       max_stock: Number(activeSizeBtn.dataset.stock),
       quantity: 1,
@@ -362,7 +401,7 @@
     selectCardSize,
     quickAddFromCard,
     quickBuyFromCard,
-    TRANSFER_DISCOUNT_PCT,
+    syncCartPrices,
   };
 
   document.addEventListener("DOMContentLoaded", () => {
@@ -375,5 +414,9 @@
     initSearch();
     initMobileMenu();
     renderCartUI();
+    const initialCart = getCart();
+    if (initialCart.some((i) => !i.cash_price)) {
+      syncCartPrices();
+    }
   });
 })();

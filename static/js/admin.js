@@ -174,7 +174,7 @@
                 ${o.payment_status === "PAID" ? "PAGADO" : o.payment_status === "PENDING" ? "PENDIENTE" : "CANCELADO"}
               </span>
               <span style="font-size:11px; font-weight:700; background:#f3f4f6; padding:3px 8px; border-radius:5px;">
-                ${o.payment_method === "MERCADOPAGO" ? "Mercado Pago" : "Transferencia 15% OFF"}
+                ${o.payment_method === "MERCADOPAGO" ? "Mercado Pago" : o.payment_method === "TARJETA" ? "Tarjeta" : "Efectivo / Transferencia"}
               </span>
             </div>
             <div style="font-size:12.5px; color:#4b5563; margin-top:4px;">

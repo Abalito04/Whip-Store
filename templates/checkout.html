@@ -228,7 +228,7 @@
                   <input type="radio" name="payMethod" value="TRANSFERENCIA">
                   <div>
                     <span class="pay-acc-title">Efectivo o Transferencia Bancaria</span>
-                    <span class="pay-acc-pill" id="optTransferAmountBadge">15% OFF</span>
+                    <span class="pay-acc-pill" id="optTransferAmountBadge">Precio Efectivo</span>
                   </div>
                 </div>
                 <span class="pay-acc-icon">💵</span>
@@ -265,12 +265,8 @@
 
         <div style="border-top:1px solid #e5e7eb; padding-top:14px; margin-top:14px; font-size:13.5px; display:flex; flex-direction:column; gap:8px;">
           <div style="display:flex; justify-content:space-between;">
-            <span style="color:#6b7280;">Subtotal</span>
+            <span style="color:#6b7280;" id="coSubtotalLabel">Subtotal</span>
             <strong id="coSubtotal">$ 0</strong>
-          </div>
-          <div id="coDiscountRow" style="display:flex; justify-content:space-between; color:#00A650; font-weight:700;">
-            <span>Descuento Transferencia (15%)</span>
-            <span id="coDiscount">- $ 0</span>
           </div>
           <div style="display:flex; justify-content:space-between;">
             <span style="color:#6b7280;" id="coShippingLabel">Entrega</span>
@@ -594,36 +590,45 @@
 
       startCheckoutTimerIfNeeded();
 
+      const isCashMode = paymentMethod === "TRANSFERENCIA";
+
       document.getElementById("coSummaryItems").innerHTML = cart
-        .map(
-          (i) => `
+        .map((i) => {
+          const unitPrice = isCashMode && Number(i.cash_price) > 0 ? Number(i.cash_price) : Number(i.price);
+          return `
         <div style="display:flex; gap:10px; align-items:center; padding:8px 0; border-bottom:1px solid #e5e7eb;">
           <img src="${i.image}" style="width:48px; height:48px; object-fit:contain; background:#fff; border:1px solid #e5e7eb; border-radius:7px; padding:3px;">
           <div style="flex:1; min-width:0;">
             <div style="font-size:12.5px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${i.name}</div>
             <div style="font-size:11.5px; color:#6b7280;">Talle ${i.size} × ${i.quantity}</div>
           </div>
-          <strong style="font-size:12.5px;">${window.WhipStore.formatARS(i.price * i.quantity)}</strong>
+          <strong style="font-size:12.5px;">${window.WhipStore.formatARS(unitPrice * i.quantity)}</strong>
         </div>
-      `
-        )
+      `;
+        })
         .join("");
 
-      const subtotal = cart.reduce((s, i) => s + i.price * i.quantity, 0);
+      const listSubtotal = cart.reduce((s, i) => s + Number(i.price) * i.quantity, 0);
+      const cashSubtotal = cart.reduce(
+        (s, i) => s + (Number(i.cash_price) > 0 ? Number(i.cash_price) : Number(i.price)) * i.quantity,
+        0
+      );
       const shipping = shippingCost !== null ? shippingCost : 0;
-      const transferTotalPreview = Math.max(0, subtotal - Math.round(subtotal * 0.15) + shipping);
+      const transferTotalPreview = Math.max(0, cashSubtotal + shipping);
       const trBadge = document.getElementById("optTransferAmountBadge");
       if (trBadge) {
-        trBadge.textContent = `Pagás ${window.WhipStore.formatARS(transferTotalPreview)} (15% OFF)`;
+        trBadge.textContent = `Pagás ${window.WhipStore.formatARS(transferTotalPreview)}`;
       }
 
-      const discount = paymentMethod === "TRANSFERENCIA" ? Math.round(subtotal * 0.15) : 0;
-      const total = Math.max(0, subtotal - discount + shipping);
-      currentCardTotal = Math.max(0, subtotal + shipping);
+      const activeSubtotal = isCashMode ? cashSubtotal : listSubtotal;
+      const total = Math.max(0, activeSubtotal + shipping);
+      currentCardTotal = Math.max(0, listSubtotal + shipping);
 
-      document.getElementById("coSubtotal").textContent = window.WhipStore.formatARS(subtotal);
-      document.getElementById("coDiscountRow").style.display = discount > 0 ? "flex" : "none";
-      document.getElementById("coDiscount").textContent = "- " + window.WhipStore.formatARS(discount);
+      const subLbl = document.getElementById("coSubtotalLabel");
+      if (subLbl) {
+        subLbl.textContent = isCashMode ? "Subtotal (Precio Efectivo)" : "Subtotal (Precio Lista)";
+      }
+      document.getElementById("coSubtotal").textContent = window.WhipStore.formatARS(activeSubtotal);
       const shipLabel = document.getElementById("coShippingLabel");
       const shipEl = document.getElementById("coShipping");
       if (!deliveryMode) {
@@ -910,6 +915,9 @@
     });
 
     renderSummary();
+    if (window.WhipStore && typeof window.WhipStore.syncCartPrices === "function") {
+      window.WhipStore.syncCartPrices().then(() => renderSummary());
+    }
   })();
 </script>
 {% endblock %}

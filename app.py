@@ -902,6 +902,28 @@ def api_products():
     return jsonify([p.to_dict() for p in products])
 
 
+@app.route("/api/cart/prices")
+def api_cart_prices():
+    vids_raw = (request.args.get("vids") or "").strip()
+    vids = []
+    for part in vids_raw.split(",")[:40]:
+        part = part.strip()
+        if part.isdigit() and int(part) > 0:
+            vids.append(int(part))
+    if not vids:
+        return jsonify({"ok": True, "prices": {}})
+    variants = ProductVariant.query.filter(ProductVariant.id.in_(sorted(set(vids)))).all()
+    out = {}
+    for v in variants:
+        if v.product and v.product.is_active:
+            out[str(v.id)] = {
+                "price": v.product.price,
+                "cash_price": v.product.transfer_price,
+                "stock": v.stock,
+            }
+    return jsonify({"ok": True, "prices": out})
+
+
 @app.route("/api/shipping/quote")
 def api_shipping_quote():
     cp = (request.args.get("cp") or "").strip()
@@ -1118,6 +1140,7 @@ def api_checkout():
 
         subtotal = 0
         order_items_to_create = []
+        use_cash_price = payment_method == "TRANSFERENCIA"
 
         for variant_id in sorted(merged_qty.keys()):
             qty = merged_qty[variant_id]
@@ -1138,15 +1161,11 @@ def api_checkout():
                     409,
                 )
 
-            subtotal += variant.product.price * qty
-            order_items_to_create.append((variant, qty))
+            item_unit_price = variant.product.transfer_price if use_cash_price else variant.product.price
+            subtotal += item_unit_price * qty
+            order_items_to_create.append((variant, qty, item_unit_price))
 
-        if payment_method == "TRANSFERENCIA":
-            discount_amount = sum(
-                max(0, (v.product.price - v.product.transfer_price)) * q for v, q in order_items_to_create
-            )
-        else:
-            discount_amount = 0
+        discount_amount = 0
 
         if is_pickup:
             shipping_cost = 0
@@ -1190,7 +1209,7 @@ def api_checkout():
         db.session.add(new_order)
         db.session.flush()
 
-        for variant, qty in order_items_to_create:
+        for variant, qty, item_unit_price in order_items_to_create:
             if not is_mp_deferred:
                 variant.stock -= qty
             db.session.add(
@@ -1201,7 +1220,7 @@ def api_checkout():
                     variant_label=f"Talle {variant.size} · {variant.color}",
                     image_url=(variant.product.images_json or ["/static/images/cat-cascos.jpg"])[0],
                     quantity=qty,
-                    unit_price=variant.product.price,
+                    unit_price=item_unit_price,
                 )
             )
             if not is_mp_deferred:
@@ -1298,7 +1317,7 @@ def api_checkout():
                         "unit_price": float(variant.product.price),
                         "currency_id": "ARS",
                     }
-                    for variant, qty in order_items_to_create
+                    for variant, qty, _ in order_items_to_create
                 ]
                 if shipping_cost > 0:
                     mp_items.append(

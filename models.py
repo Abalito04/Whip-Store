@@ -72,7 +72,7 @@ class Product(db.Model):
     def transfer_price(self):
         if self.cash_price and self.cash_price > 0:
             return self.cash_price
-        return round(self.price * (1 - (self.transfer_discount or 15) / 100))
+        return self.price
 
     def to_dict(self):
         return {
