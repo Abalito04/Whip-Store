@@ -64,6 +64,72 @@ _ANDREANI_WC_CACHE = {
 }
 _ANDREANI_QUOTE_CACHE = {}
 
+_CP_AR_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "data", "cp_ar.json")
+try:
+    with open(_CP_AR_PATH, "r", encoding="utf-8") as _cpf:
+        _CP_AR_MAP = _json.load(_cpf)
+except Exception:
+    _CP_AR_MAP = {}
+
+
+def _lookup_ar_postal_code(cp_str):
+    """Devuelve (ciudad, provincia) a partir del Código Postal argentino de 4 dígitos."""
+    hit = _CP_AR_MAP.get(cp_str)
+    if isinstance(hit, list) and len(hit) == 2:
+        return hit[0], hit[1]
+    if not cp_str or not cp_str.isdigit():
+        return "", ""
+    n = int(cp_str)
+    if 1000 <= n <= 1499:
+        return "CABA", "CABA"
+    if (1600 <= n <= 1999) or (2700 <= n <= 2999) or (6000 <= n <= 6199) or (6400 <= n <= 8199):
+        return "", "Buenos Aires"
+    if 2000 <= n <= 2699 or 3000 <= n <= 3099:
+        return "", "Santa Fe"
+    if 2800 <= n <= 2899 or 3100 <= n <= 3299:
+        return "", "Entre Ríos"
+    if 3300 <= n <= 3399:
+        return "", "Misiones"
+    if 3400 <= n <= 3499:
+        return "", "Corrientes"
+    if 3500 <= n <= 3599:
+        return "", "Chaco"
+    if 3600 <= n <= 3699:
+        return "", "Formosa"
+    if 4000 <= n <= 4199:
+        return "", "Tucumán"
+    if 4200 <= n <= 4399:
+        return "", "Santiago del Estero"
+    if 4400 <= n <= 4499:
+        return "", "Salta"
+    if 4500 <= n <= 4699:
+        return "", "Jujuy"
+    if 4700 <= n <= 4799:
+        return "", "Catamarca"
+    if 5000 <= n <= 5299 or 5800 <= n <= 5999:
+        return "", "Córdoba"
+    if 5300 <= n <= 5399:
+        return "", "La Rioja"
+    if 5400 <= n <= 5499:
+        return "", "San Juan"
+    if 5500 <= n <= 5699:
+        return "", "Mendoza"
+    if 5700 <= n <= 5799:
+        return "", "San Luis"
+    if 6200 <= n <= 6399 or 8200 <= n <= 8299:
+        return "", "La Pampa"
+    if 8300 <= n <= 8399:
+        return "", "Neuquén"
+    if 8400 <= n <= 8599:
+        return "", "Río Negro"
+    if 9000 <= n <= 9299:
+        return "", "Chubut"
+    if 9300 <= n <= 9409:
+        return "", "Santa Cruz"
+    if 9410 <= n <= 9499:
+        return "", "Tierra del Fuego"
+    return "", ""
+
 # Perfiles de bulto: "small" (antiparras / indumentaria -> escalón mínimo Andreani) vs "helmet" (cascos)
 SHIPPING_SPEC_SMALL = {
     "tier": "small",
@@ -436,9 +502,12 @@ def calculate_andreani_quotes(postal_code, spec=None):
             "price": 0,
         }
     )
+    city_name, prov_name = _lookup_ar_postal_code(cp_str)
     result = {
         "origin": f"{STORE_CITY} (CP {STORE_ORIGIN_CP})",
         "postal_code": cp_str,
+        "city": city_name,
+        "province": prov_name,
         "zone": zone,
         "package_tier": sp.get("tier", "helmet"),
         "live_api": live_used,

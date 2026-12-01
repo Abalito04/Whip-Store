@@ -94,23 +94,36 @@
               </div>
               <div class="field">
                 <label>Ciudad / Localidad *</label>
-                <input type="text" id="coCity" placeholder="Santa Rosa">
+                <input type="text" id="coCity" placeholder="Se completa con tu CP">
               </div>
               <div class="field form-full">
                 <label>Provincia *</label>
                 <select id="coProvince">
-                  <option>La Pampa</option>
-                  <option>Buenos Aires</option>
-                  <option>CABA</option>
-                  <option>Córdoba</option>
-                  <option>Santa Fe</option>
-                  <option>Mendoza</option>
-                  <option>Neuquén</option>
-                  <option>Río Negro</option>
-                  <option>Tucumán</option>
-                  <option>Salta</option>
-                  <option>Entre Ríos</option>
-                  <option>Otra provincia</option>
+                  <option value="">Seleccioná tu provincia...</option>
+                  <option value="Buenos Aires">Buenos Aires</option>
+                  <option value="CABA">CABA</option>
+                  <option value="Catamarca">Catamarca</option>
+                  <option value="Chaco">Chaco</option>
+                  <option value="Chubut">Chubut</option>
+                  <option value="Córdoba">Córdoba</option>
+                  <option value="Corrientes">Corrientes</option>
+                  <option value="Entre Ríos">Entre Ríos</option>
+                  <option value="Formosa">Formosa</option>
+                  <option value="Jujuy">Jujuy</option>
+                  <option value="La Pampa">La Pampa</option>
+                  <option value="La Rioja">La Rioja</option>
+                  <option value="Mendoza">Mendoza</option>
+                  <option value="Misiones">Misiones</option>
+                  <option value="Neuquén">Neuquén</option>
+                  <option value="Río Negro">Río Negro</option>
+                  <option value="Salta">Salta</option>
+                  <option value="San Juan">San Juan</option>
+                  <option value="San Luis">San Luis</option>
+                  <option value="Santa Cruz">Santa Cruz</option>
+                  <option value="Santa Fe">Santa Fe</option>
+                  <option value="Santiago del Estero">Santiago del Estero</option>
+                  <option value="Tierra del Fuego">Tierra del Fuego</option>
+                  <option value="Tucumán">Tucumán</option>
                 </select>
               </div>
             </div>
@@ -437,6 +450,9 @@
     const addrInput = document.getElementById("coAddress");
     const cpInput = document.getElementById("coCp");
     const cityInput = document.getElementById("coCity");
+    const provSelect = document.getElementById("coProvince");
+    let lastAutoCp = "";
+    let cpDebounceTimer = null;
 
     document.querySelectorAll('input[name="deliveryMode"]').forEach((radio) => {
       radio.addEventListener("change", () => {
@@ -449,6 +465,7 @@
           if (addrInput) addrInput.required = false;
           if (cpInput) cpInput.required = false;
           if (cityInput) cityInput.required = false;
+          if (provSelect) provSelect.required = false;
           shippingOption = "RETIRO_LOCAL";
           shippingCost = 0;
         } else {
@@ -456,6 +473,7 @@
           if (addrInput) addrInput.required = true;
           if (cpInput) cpInput.required = true;
           if (cityInput) cityInput.required = true;
+          if (provSelect) provSelect.required = true;
           shippingOption = "ANDREANI_DOMICILIO";
           shippingCost = null;
           const cp = (cpInput?.value || "").replace(/\D/g, "");
@@ -467,7 +485,7 @@
 
     async function quoteShipping() {
       if (deliveryMode !== "ENVIO") return;
-      const cp = (document.getElementById("coCp")?.value || "").replace(/\D/g, "");
+      const cp = (document.getElementById("coCp")?.value || "").replace(/\D/g, "").slice(0, 4);
       const listEl = document.getElementById("coShippingOptionsList");
       if (!listEl) return;
       if (cp.length < 4) {
@@ -484,14 +502,33 @@
           listEl.innerHTML = `<span style="color:#e63946; font-weight:700;">${data.error}</span>`;
           return;
         }
+        if (cp !== lastAutoCp || !(cityInput?.value || "").trim()) {
+          if (data.city && cityInput) {
+            cityInput.value = data.city;
+          }
+        }
+        if (cp !== lastAutoCp || !(provSelect?.value || "").trim()) {
+          if (data.province && provSelect) {
+            provSelect.value = data.province;
+          }
+        }
+        lastAutoCp = cp;
+
         const shipOnly = (data.options || []).filter((o) => o.code !== "RETIRO_LOCAL");
         const match = shipOnly.find((o) => o.code === shippingOption) || shipOnly[0];
         if (!match) return;
         shippingOption = match.code;
         shippingCost = match.price;
 
+        const locBanner =
+          data.city && data.province
+            ? `📍 <strong>${data.city}, ${data.province}</strong> · `
+            : data.province
+            ? `📍 <strong>${data.province}</strong> · `
+            : "";
+
         listEl.innerHTML =
-          `<div style="font-size:11.5px; color:#6b7280; margin-bottom:8px;">Zona: <strong>${data.zone}</strong></div>` +
+          `<div style="font-size:11.5px; color:#6b7280; margin-bottom:8px;">${locBanner}Zona: <strong>${data.zone}</strong></div>` +
           shipOnly
             .map(
               (o) => `
@@ -526,9 +563,17 @@
     }
 
     document.getElementById("coQuoteBtn")?.addEventListener("click", quoteShipping);
-    document.getElementById("coCp")?.addEventListener("blur", () => {
+    document.getElementById("coCp")?.addEventListener("input", () => {
+      clearTimeout(cpDebounceTimer);
       const cp = (document.getElementById("coCp")?.value || "").replace(/\D/g, "");
-      if (deliveryMode === "ENVIO" && cp.length >= 4) quoteShipping();
+      if (deliveryMode === "ENVIO" && cp.length >= 4) {
+        cpDebounceTimer = setTimeout(quoteShipping, 350);
+      }
+    });
+    document.getElementById("coCp")?.addEventListener("blur", () => {
+      clearTimeout(cpDebounceTimer);
+      const cp = (document.getElementById("coCp")?.value || "").replace(/\D/g, "");
+      if (deliveryMode === "ENVIO" && cp.length >= 4 && cp !== lastAutoCp) quoteShipping();
     });
 
     function renderSummary() {
@@ -697,7 +742,7 @@
       }
 
       if (deliveryMode === "ENVIO") {
-        for (const id of ["coAddress", "coCp", "coCity"]) {
+        for (const id of ["coAddress", "coCp", "coCity", "coProvince"]) {
           const inp = document.getElementById(id);
           if (inp && !inp.reportValidity()) return;
         }
