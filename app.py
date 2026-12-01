@@ -7,6 +7,7 @@ import re
 import time
 import uuid
 from datetime import datetime, timedelta
+from urllib.error import HTTPError
 from urllib.parse import urlencode, urlparse
 from urllib.request import Request as UrlRequest, urlopen
 import base64
@@ -52,7 +53,150 @@ ANDREANI_ENV = os.environ.get("ANDREANI_ENV", "prod").strip().lower()
 ANDREANI_BASE_URL = (
     "https://apisqa.andreani.com" if ANDREANI_ENV in ("qa", "sandbox", "test") else "https://apis.andreani.com"
 )
+ANDREANI_WC_BASE_URL = "https://woocommerce-api-acom.andreani.com"
 _ANDREANI_TOKEN_CACHE = {"token": "", "expires_at": 0.0}
+_ANDREANI_WC_CACHE = {
+    "cred_hash": "",
+    "access_token": "",
+    "client_type": "pyme",
+    "branch_origin": "",
+    "expires_at": 0.0,
+}
+
+
+def _get_andreani_wc_session(credential_id, force_refresh=False):
+    now = time.time()
+    if (
+        not force_refresh
+        and _ANDREANI_WC_CACHE["access_token"]
+        and _ANDREANI_WC_CACHE["cred_hash"] == credential_id
+        and now < _ANDREANI_WC_CACHE["expires_at"]
+    ):
+        return _ANDREANI_WC_CACHE
+
+    req = UrlRequest(
+        f"{ANDREANI_WC_BASE_URL}/api/v1/Login",
+        data=b"",
+        method="POST",
+        headers={
+            "Authorization": credential_id,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "WhipStore/1.0 (AndreaniPyme)",
+        },
+    )
+    with urlopen(req, timeout=6) as resp:
+        payload = _json.loads(resp.read().decode("utf-8") or "{}")
+    info = payload.get("response") if isinstance(payload, dict) else None
+    if not isinstance(info, dict) or not info.get("accessToken"):
+        raise ValueError("Respuesta de Login Andreani PyME sin accessToken")
+
+    access_token = str(info["accessToken"]).strip()
+    raw_ct = str(info.get("clientType") or info.get("tipoCliente") or "pyme").strip().lower()
+    client_type = "corporativo" if "corp" in raw_ct else "pyme"
+
+    branch_origin = os.environ.get("ANDREANI_SUCURSAL_ORIGEN", "").strip()
+    if not branch_origin:
+        try:
+            b_req = UrlRequest(
+                f"{ANDREANI_WC_BASE_URL}/api/v1/Branch/default-origin?postalCode={STORE_ORIGIN_CP}",
+                headers={
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                    "X-Auth-Token": access_token,
+                    "User-Agent": "WhipStore/1.0 (AndreaniPyme)",
+                },
+            )
+            with urlopen(b_req, timeout=4) as b_resp:
+                b_json = _json.loads(b_resp.read().decode("utf-8") or "{}")
+            b_data = b_json.get("response", b_json) if isinstance(b_json, dict) else b_json
+            if isinstance(b_data, dict) and isinstance(b_data.get("data"), (dict, list)):
+                b_data = b_data["data"]
+            if isinstance(b_data, list) and b_data:
+                b_data = b_data[0]
+            if isinstance(b_data, dict):
+                branch_origin = str(b_data.get("Codigo") or b_data.get("codigo") or b_data.get("code") or "").strip()
+        except Exception:
+            branch_origin = ""
+
+    _ANDREANI_WC_CACHE.update(
+        {
+            "cred_hash": credential_id,
+            "access_token": access_token,
+            "client_type": client_type,
+            "branch_origin": branch_origin,
+            "expires_at": now + 3600 * 4,
+        }
+    )
+    return _ANDREANI_WC_CACHE
+
+
+def _fetch_andreani_wc_rates(cp_str, credential_id, kilos=1.8, valor_declarado=180000):
+    """Cotiza en tiempo real contra Andreani Emprendedores y PyMEs usando el Credential ID de WooCommerce."""
+    for attempt in range(2):
+        sess = _get_andreani_wc_session(credential_id, force_refresh=(attempt > 0))
+        endpoint_path = (
+            "/api/v1/Corporative/rates" if sess["client_type"] == "corporativo" else "/api/v1/Pyme/rates"
+        )
+        body_dict = {
+            "postal_code_origin": STORE_ORIGIN_CP,
+            "postal_code_destination": cp_str,
+            "force_bigger": False,
+            "products": [
+                {
+                    "quantity": 1,
+                    "price": max(1000, int(valor_declarado)),
+                    "dimensions": {
+                        "width": 29.0,
+                        "height": 29.0,
+                        "depth": 38.0,
+                        "grams": max(200, int(round(float(kilos) * 1000))),
+                    },
+                }
+            ],
+        }
+        if sess.get("branch_origin"):
+            body_dict["branch_code_origin"] = sess["branch_origin"]
+
+        req = UrlRequest(
+            f"{ANDREANI_WC_BASE_URL}{endpoint_path}",
+            data=_json.dumps(body_dict).encode("utf-8"),
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "X-Auth-Token": sess["access_token"],
+                "User-Agent": "WhipStore/1.0 (AndreaniPyme)",
+            },
+        )
+        try:
+            with urlopen(req, timeout=6) as resp:
+                payload = _json.loads(resp.read().decode("utf-8") or "{}")
+            break
+        except HTTPError as http_err:
+            if http_err.code == 401 and attempt == 0:
+                continue
+            raise
+
+    rates = ((payload.get("response") or {}) if isinstance(payload, dict) else {}).get("rates") or []
+    if not isinstance(rates, list) or not rates:
+        return None
+
+    parsed = {}
+    for r in rates:
+        if not isinstance(r, dict) or r.get("total") is None:
+            continue
+        code = str(r.get("code") or "").strip().lower()
+        price_val = round(float(r["total"]))
+        if price_val <= 0:
+            continue
+        if "sucursal" in code:
+            parsed["sucursal"] = price_val
+        elif code in ("estándar", "estandar", "domicilio", "bigger"):
+            parsed.setdefault("domicilio", price_val)
+        elif "hoy" in code or "urgente" in code:
+            parsed["urgente"] = price_val
+    return parsed or None
 
 
 def _get_andreani_token():
@@ -132,12 +276,26 @@ def calculate_andreani_quotes(postal_code, kilos=2.0, volumen=31000, valor_decla
         suc, dom, urg = 12900, 16900, 23400
         eta_suc, eta_dom, eta_urg = "4 a 7 días hábiles", "5 a 7 días hábiles", "3 a 5 días hábiles"
 
+    credential_id = os.environ.get("ANDREANI_CREDENTIAL_ID", "").strip()
     cliente = os.environ.get("ANDREANI_CLIENTE", "").strip()
     contrato_dom = os.environ.get("ANDREANI_CONTRATO_DOMICILIO", "").strip()
     contrato_suc = os.environ.get("ANDREANI_CONTRATO_SUCURSAL", "").strip()
 
     live_used = False
-    if cliente and (contrato_dom or contrato_suc):
+    if credential_id:
+        try:
+            wc_rates = _fetch_andreani_wc_rates(cp_str, credential_id, kilos=kilos, valor_declarado=valor_declarado)
+            if wc_rates:
+                if wc_rates.get("sucursal"):
+                    suc = wc_rates["sucursal"]
+                if wc_rates.get("domicilio"):
+                    dom = wc_rates["domicilio"]
+                urg = wc_rates.get("urgente")
+                live_used = True
+        except Exception as exc:
+            print(f"Aviso cotizando Andreani PyME (Credential ID) CP {cp_str}: {exc}")
+
+    if not live_used and cliente and (contrato_dom or contrato_suc):
         if contrato_suc:
             try:
                 live_suc = _fetch_andreani_live_tariff(cp_str, contrato_suc, cliente, kilos, volumen, valor_declarado)
@@ -170,12 +328,12 @@ def calculate_andreani_quotes(postal_code, kilos=2.0, volumen=31000, valor_decla
             "price": dom,
         },
     ]
-    if urg is not None and not live_used:
+    if urg is not None:
         options.append(
             {
                 "code": "ANDREANI_URGENTE",
                 "name": "Andreani — Envío Prioritario a Domicilio",
-                "eta": eta_urg,
+                "eta": eta_urg or "Entrega prioritaria",
                 "price": urg,
             }
         )
