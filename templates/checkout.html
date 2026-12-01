@@ -9,12 +9,26 @@
 {% block content %}
 <div class="container" style="padding: 36px 18px 64px; max-width: 1100px;">
   <div id="checkoutContainer">
-    <div style="display:flex; justify-content:space-between; align-items:center; padding-bottom:20px; border-bottom:1px solid #e5e7eb; margin-bottom:28px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; padding-bottom:20px; border-bottom:1px solid #e5e7eb; margin-bottom:20px; flex-wrap:wrap; gap:10px;">
       <div>
         <h1 style="margin:0; font-size:28px; font-weight:800;">Finalizar compra</h1>
         <p style="margin:4px 0 0; font-size:13.5px; color:#6b7280;">Checkout seguro · Validación y descuento real de stock en base de datos</p>
       </div>
       <span class="stock-pill stock-ok">🔒 Sitio seguro SSL</span>
+    </div>
+
+    <!-- CUENTA REGRESIVA DE 10 MINUTOS -->
+    <div id="checkoutTimerBanner" class="co-timer-bar" style="display:none;">
+      <div class="co-timer-inner">
+        <div class="co-timer-msg">
+          <span id="checkoutTimerIcon">⏱️</span>
+          <span id="checkoutTimerText">Tiempo disponible para finalizar tu compra</span>
+        </div>
+        <div class="co-timer-clock" id="checkoutTimerClock">10:00</div>
+      </div>
+      <div class="co-timer-track">
+        <div class="co-timer-fill" id="checkoutTimerProgress" style="width:100%;"></div>
+      </div>
     </div>
 
     <div id="checkoutForm" class="checkout-grid">
@@ -262,6 +276,22 @@
     </div>
   </div>
 
+  <!-- PANTALLA DE TIEMPO EXPIRADO -->
+  <div id="checkoutExpired" style="display:none; max-width:560px; margin:24px auto;">
+    <div class="card-panel" style="padding:36px 28px; text-align:center;">
+      <div style="font-size:46px; line-height:1; margin-bottom:12px;">⏱️</div>
+      <span class="section-eyebrow" style="color:#e63946;">Tiempo agotado</span>
+      <h2 style="margin:6px 0 10px; font-size:24px; font-weight:800;">El tiempo para finalizar la compra expiró</h2>
+      <p style="font-size:14px; color:#6b7280; line-height:1.6; margin:0 0 24px;">
+        Pasaron los <strong>10 minutos</strong> disponibles para completar el checkout. Tus productos siguen guardados en el carrito para que puedas verificar disponibilidad y retomar la compra.
+      </p>
+      <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+        <a href="/checkout?init=1" class="btn btn-cta" style="min-width:210px;">Reintentar compra</a>
+        <a href="/" class="btn btn-outline" style="min-width:170px;">Volver a la tienda</a>
+      </div>
+    </div>
+  </div>
+
   <!-- PANTALLA DE CONFIRMACIÓN -->
   <div id="checkoutSuccess" style="display:none; max-width:620px; margin:20px auto;"></div>
 </div>
@@ -274,6 +304,134 @@
     let paymentMethod = "";
     let shippingOption = "";
     let shippingCost = null;
+
+    const MP_PUB_KEY = {{ MP_PUBLIC_KEY | tojson }};
+    const mpInstance = MP_PUB_KEY && window.MercadoPago ? new window.MercadoPago(MP_PUB_KEY, { locale: "es-AR" }) : null;
+    let cardBrickController = null;
+    let mountedBrickAmount = null;
+    let currentCardTotal = 0;
+    let brickMounting = false;
+
+    // Límite de 10 minutos sincronizado con servidor + sessionStorage
+    const CHECKOUT_TIMEOUT_SEC = Number({{ checkout_timeout_seconds | default(600) | tojson }}) || 600;
+    const SERVER_REMAINING_SEC = Number({{ checkout_remaining_seconds | default(600) | tojson }}) || 600;
+    const DEADLINE_KEY = "whip_checkout_deadline_ms";
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const isFreshInit = urlParams.get("init") === "1" || urlParams.get("reset") === "1";
+    if (isFreshInit && window.history && typeof window.history.replaceState === "function") {
+      window.history.replaceState(null, "", "/checkout");
+    }
+
+    let checkoutDeadlineMs = 0;
+    let checkoutTimerId = null;
+    let isSubmittingOrder = false;
+    let orderCompleted = false;
+    let checkoutExpiredState = false;
+
+    function stopCheckoutTimer(clearStorage = false) {
+      if (checkoutTimerId) {
+        clearInterval(checkoutTimerId);
+        checkoutTimerId = null;
+      }
+      if (clearStorage) {
+        try {
+          sessionStorage.removeItem(DEADLINE_KEY);
+        } catch {}
+      }
+    }
+
+    function expireCheckoutNow() {
+      if (orderCompleted || checkoutExpiredState) return;
+      checkoutExpiredState = true;
+      stopCheckoutTimer(true);
+      if (cardBrickController && typeof cardBrickController.unmount === "function") {
+        try {
+          cardBrickController.unmount();
+        } catch {}
+        cardBrickController = null;
+      }
+      const submitBtn = document.getElementById("coSubmitBtn");
+      if (submitBtn) submitBtn.disabled = true;
+      const coContainer = document.getElementById("checkoutContainer");
+      const expBox = document.getElementById("checkoutExpired");
+      if (coContainer) coContainer.style.display = "none";
+      if (expBox) {
+        expBox.style.display = "block";
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    }
+
+    function tickCheckoutTimer() {
+      if (orderCompleted || checkoutExpiredState) return;
+      const leftMs = checkoutDeadlineMs - Date.now();
+      const leftSec = Math.max(0, Math.ceil(leftMs / 1000));
+
+      const banner = document.getElementById("checkoutTimerBanner");
+      const clockEl = document.getElementById("checkoutTimerClock");
+      const textEl = document.getElementById("checkoutTimerText");
+      const iconEl = document.getElementById("checkoutTimerIcon");
+      const progEl = document.getElementById("checkoutTimerProgress");
+
+      if (leftSec <= 0) {
+        if (clockEl) clockEl.textContent = "00:00";
+        if (progEl) progEl.style.width = "0%";
+        if (!isSubmittingOrder) {
+          expireCheckoutNow();
+        }
+        return;
+      }
+
+      const mm = String(Math.floor(leftSec / 60)).padStart(2, "0");
+      const ss = String(leftSec % 60).padStart(2, "0");
+      if (clockEl) clockEl.textContent = `${mm}:${ss}`;
+
+      const pct = Math.max(0, Math.min(100, (leftSec / CHECKOUT_TIMEOUT_SEC) * 100));
+      if (progEl) progEl.style.width = `${pct.toFixed(2)}%`;
+
+      if (banner) {
+        banner.style.display = "block";
+        banner.classList.toggle("is-warning", leftSec <= 120 && leftSec > 45);
+        banner.classList.toggle("is-danger", leftSec <= 45);
+      }
+      if (leftSec <= 45) {
+        if (iconEl) iconEl.textContent = "🚨";
+        if (textEl) textEl.textContent = "Últimos segundos para confirmar tu pedido";
+      } else if (leftSec <= 120) {
+        if (iconEl) iconEl.textContent = "⚡";
+        if (textEl) textEl.textContent = "¡Queda poco tiempo para finalizar tu compra!";
+      } else {
+        if (iconEl) iconEl.textContent = "⏱️";
+        if (textEl) textEl.textContent = "Tiempo disponible para finalizar tu compra";
+      }
+    }
+
+    function startCheckoutTimerIfNeeded() {
+      if (checkoutTimerId || orderCompleted || checkoutExpiredState) return;
+      const serverDeadline = Date.now() + SERVER_REMAINING_SEC * 1000;
+      let resolved = serverDeadline;
+      if (!isFreshInit) {
+        try {
+          const savedRaw = sessionStorage.getItem(DEADLINE_KEY);
+          const savedMs = savedRaw ? Number(savedRaw) : 0;
+          if (savedMs > Date.now()) {
+            resolved = Math.min(savedMs, serverDeadline);
+          }
+        } catch {}
+      }
+      checkoutDeadlineMs = resolved;
+      try {
+        sessionStorage.setItem(DEADLINE_KEY, String(checkoutDeadlineMs));
+      } catch {}
+      tickCheckoutTimer();
+      checkoutTimerId = setInterval(tickCheckoutTimer, 1000);
+    }
+
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && checkoutTimerId) {
+        tickCheckoutTimer();
+      }
+    });
 
     const shipFieldsWrap = document.getElementById("coShippingFieldsWrap");
     const addrInput = document.getElementById("coAddress");
@@ -375,6 +533,7 @@
       const cart = window.WhipStore.getCart();
       const container = document.getElementById("checkoutContainer");
       if (!cart.length) {
+        stopCheckoutTimer(true);
         container.innerHTML = `
           <div style="text-align:center; padding:64px 20px;">
             <div style="font-size:44px; margin-bottom:10px;">🛍️</div>
@@ -385,6 +544,8 @@
         `;
         return;
       }
+
+      startCheckoutTimerIfNeeded();
 
       document.getElementById("coSummaryItems").innerHTML = cart
         .map(
@@ -450,14 +611,8 @@
       }
     }
 
-    const MP_PUB_KEY = {{ MP_PUBLIC_KEY | tojson }};
-    const mpInstance = MP_PUB_KEY && window.MercadoPago ? new window.MercadoPago(MP_PUB_KEY, { locale: "es-AR" }) : null;
-    let cardBrickController = null;
-    let mountedBrickAmount = null;
-    let currentCardTotal = 0;
-    let brickMounting = false;
-
     async function mountCardBrick() {
+      if (checkoutExpiredState || orderCompleted) return;
       if (!mpInstance || !document.getElementById("cardPaymentBrick_container") || brickMounting) return;
       if (currentCardTotal <= 0) return;
       brickMounting = true;
@@ -518,6 +673,11 @@
     });
 
     document.getElementById("coSubmitBtn")?.addEventListener("click", async () => {
+      if (checkoutExpiredState || (checkoutDeadlineMs > 0 && Date.now() >= checkoutDeadlineMs)) {
+        expireCheckoutNow();
+        return;
+      }
+
       const errBox = document.getElementById("checkoutError");
       errBox.style.display = "none";
 
@@ -573,6 +733,7 @@
         }
       }
 
+      isSubmittingOrder = true;
       submitBtn.disabled = true;
       submitBtn.textContent = paymentMethod === "TARJETA" ? "PROCESANDO PAGO..." : "CONFIRMANDO PEDIDO...";
 
@@ -602,6 +763,11 @@
         const data = await res.json();
 
         if (!data.ok) {
+          isSubmittingOrder = false;
+          if (data.expired) {
+            expireCheckoutNow();
+            return;
+          }
           submitBtn.disabled = false;
           submitBtn.textContent = prevBtnText;
           errBox.textContent = data.error || "No se pudo confirmar el pedido.";
@@ -613,6 +779,9 @@
           return;
         }
 
+        orderCompleted = true;
+        isSubmittingOrder = false;
+        stopCheckoutTimer(true);
         window.WhipStore.clearCart();
         if (data.init_point) {
           window.location.href = data.init_point;
@@ -685,6 +854,7 @@
           </div>
         `;
       } catch (netErr) {
+        isSubmittingOrder = false;
         submitBtn.disabled = false;
         submitBtn.textContent = prevBtnText;
         errBox.textContent = "Error de conexión al procesar el pedido. Intentá nuevamente.";

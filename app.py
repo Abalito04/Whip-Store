@@ -119,6 +119,8 @@ app.config["SESSION_COOKIE_SECURE"] = bool(os.environ.get("RAILWAY_ENVIRONMENT")
 app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=12)
 
 ORDER_RESERVATION_HOURS = int(os.environ.get("ORDER_RESERVATION_HOURS", "24"))
+CHECKOUT_TIMEOUT_SECONDS = int(os.environ.get("CHECKOUT_TIMEOUT_SECONDS", "600"))
+CHECKOUT_GRACE_SECONDS = 30
 _LAST_EXPIRY_CHECK_TS = 0.0
 
 
@@ -429,7 +431,27 @@ def producto(slug):
 
 @app.route("/checkout")
 def checkout():
-    return render_template("checkout.html")
+    now = time.time()
+    started_at = session.get("checkout_started_at")
+    ref_path = urlparse(request.headers.get("Referer", "")).path
+    force_reset = request.args.get("init") == "1" or request.args.get("reset") == "1"
+
+    if (
+        not force_reset
+        and (not ref_path or ref_path == "/checkout")
+        and isinstance(started_at, (int, float))
+        and 0 <= (now - float(started_at)) < CHECKOUT_TIMEOUT_SECONDS
+    ):
+        remaining = max(1, int(round(CHECKOUT_TIMEOUT_SECONDS - (now - float(started_at)))))
+    else:
+        session["checkout_started_at"] = now
+        remaining = CHECKOUT_TIMEOUT_SECONDS
+
+    return render_template(
+        "checkout.html",
+        checkout_timeout_seconds=CHECKOUT_TIMEOUT_SECONDS,
+        checkout_remaining_seconds=remaining,
+    )
 
 
 @app.route("/legales")
@@ -586,6 +608,20 @@ def api_checkout():
     recent_co = [t for t in _CHECKOUT_ATTEMPTS.get(ip, []) if now - t < CHECKOUT_WINDOW_SECONDS]
     if len(recent_co) >= CHECKOUT_MAX_ATTEMPTS:
         return jsonify({"ok": False, "error": "Demasiados intentos de compra seguidos. Esperá unos minutos."}), 429
+
+    started_at = session.get("checkout_started_at")
+    if isinstance(started_at, (int, float)) and (now - float(started_at)) > (CHECKOUT_TIMEOUT_SECONDS + CHECKOUT_GRACE_SECONDS):
+        session.pop("checkout_started_at", None)
+        return (
+            jsonify(
+                {
+                    "ok": False,
+                    "expired": True,
+                    "error": "El tiempo límite de 10 minutos para finalizar la compra expiró. Iniciá nuevamente el checkout para verificar disponibilidad.",
+                }
+            ),
+            408,
+        )
 
     expire_stale_unpaid_orders(force=True)
 
@@ -790,11 +826,13 @@ def api_checkout():
                     new_order.shipping_status = "PREPARING"
                     _deduct_order_stock_if_needed(new_order, "Tarjeta web aprobada Pedido")
                     db.session.commit()
+                    session.pop("checkout_started_at", None)
                     return jsonify({"ok": True, "payment_result": "approved", "order": new_order.to_dict()})
 
                 if http_status in (200, 201) and mp_status in ("in_process", "pending"):
                     new_order.mp_payment_id = str(mp_id or "")[:100]
                     db.session.commit()
+                    session.pop("checkout_started_at", None)
                     return jsonify({"ok": True, "payment_result": "pending", "order": new_order.to_dict()})
 
                 # Pago rechazado o inválido -> limpiar orden no pagada para que pueda reintentar limpio
@@ -855,6 +893,7 @@ def api_checkout():
                 pref = pref_res.get("response") or {}
                 init_point = pref.get("init_point") or pref.get("sandbox_init_point")
                 if init_point:
+                    session.pop("checkout_started_at", None)
                     return jsonify({"ok": True, "order": new_order.to_dict(), "init_point": init_point})
                 print(f"Mercado Pago no devolvió link de pago para Pedido #{new_order.order_number}: {pref}")
                 return jsonify({"ok": False, "error": "No pudimos generar el link de Mercado Pago. Intentá nuevamente o elegí Transferencia."}), 502
@@ -862,6 +901,7 @@ def api_checkout():
                 print(f"Error al conectar con Mercado Pago para Pedido #{new_order.order_number}: {mp_exc}")
                 return jsonify({"ok": False, "error": "Error al conectar con Mercado Pago. Intentá nuevamente en unos instantes."}), 502
 
+        session.pop("checkout_started_at", None)
         return jsonify({"ok": True, "order": new_order.to_dict()})
     except Exception as exc:
         db.session.rollback()

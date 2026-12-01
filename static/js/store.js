@@ -31,6 +31,11 @@
 
   function saveCart(cart) {
     localStorage.setItem(CART_KEY, JSON.stringify(cart));
+    if (window.location.pathname !== "/checkout") {
+      try {
+        sessionStorage.removeItem("whip_checkout_deadline_ms");
+      } catch {}
+    }
     renderCartUI();
   }
 
@@ -342,7 +347,7 @@
       alert(res.error);
       return;
     }
-    window.location.href = "/checkout";
+    window.location.href = "/checkout?init=1";
   }
 
   window.WhipStore = {
@@ -361,6 +366,11 @@
   };
 
   document.addEventListener("DOMContentLoaded", () => {
+    if (window.location.pathname !== "/checkout") {
+      try {
+        sessionStorage.removeItem("whip_checkout_deadline_ms");
+      } catch {}
+    }
     initTopbar();
     initSearch();
     initMobileMenu();
