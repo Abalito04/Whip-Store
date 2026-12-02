@@ -130,26 +130,26 @@ def _lookup_ar_postal_code(cp_str):
         return "", "Tierra del Fuego"
     return "", ""
 
-# Perfiles de bulto: "small" (antiparras / indumentaria -> escalón mínimo Andreani) vs "helmet" (cascos)
+# Perfiles de bulto: "small" (antiparras / indumentaria -> escalón mínimo 500 g) vs "helmet" (cascos -> escalón económico 2 kg)
 SHIPPING_SPEC_SMALL = {
     "tier": "small",
     "quantity": 1,
-    "width": 15.0,
-    "height": 4.0,
-    "depth": 20.0,
-    "kilos": 0.25,
-    "volumen": 1200,
+    "width": 12.0,
+    "height": 3.0,
+    "depth": 15.0,
+    "kilos": 0.2,
+    "volumen": 540,
     "valor_declarado": 5000,
 }
 SHIPPING_SPEC_HELMET = {
     "tier": "helmet",
     "quantity": 1,
-    "width": 29.0,
-    "height": 29.0,
-    "depth": 38.0,
-    "kilos": 2.0,
-    "volumen": 31958,
-    "valor_declarado": 180000,
+    "width": 18.0,
+    "height": 15.0,
+    "depth": 20.0,
+    "kilos": 1.5,
+    "volumen": 5400,
+    "valor_declarado": 10000,
 }
 
 
@@ -354,9 +354,7 @@ def _resolve_shipping_spec_for_product(product):
     cat_slug = (product.category.slug if product.category else "").strip().lower()
     if cat_slug in ("antiparras", "indumentaria"):
         return dict(SHIPPING_SPEC_SMALL)
-    spec = dict(SHIPPING_SPEC_HELMET)
-    spec["valor_declarado"] = max(10000, int(product.price or 180000))
-    return spec
+    return dict(SHIPPING_SPEC_HELMET)
 
 
 def _resolve_shipping_spec_from_variants(variant_qty_map):
@@ -367,7 +365,6 @@ def _resolve_shipping_spec_from_variants(variant_qty_map):
         return dict(SHIPPING_SPEC_HELMET)
 
     helmet_units = 0
-    helmet_value = 0
     has_only_small = True
     for v in variants:
         if not v.product:
@@ -377,14 +374,13 @@ def _resolve_shipping_spec_from_variants(variant_qty_map):
         if cat_slug not in ("antiparras", "indumentaria"):
             has_only_small = False
             helmet_units += qty
-            helmet_value += int(v.product.price or 0) * qty
 
     if has_only_small:
         return dict(SHIPPING_SPEC_SMALL)
 
     spec = dict(SHIPPING_SPEC_HELMET)
     spec["quantity"] = max(1, helmet_units)
-    spec["valor_declarado"] = max(10000, helmet_value or 180000)
+    spec["valor_declarado"] = 10000 * spec["quantity"]
     return spec
 
 
@@ -399,9 +395,9 @@ def calculate_andreani_quotes(postal_code, spec=None):
     sp = dict(spec or SHIPPING_SPEC_HELMET)
     is_small = sp.get("tier") == "small"
     qty = max(1, int(sp.get("quantity") or 1))
-    kilos = float(sp.get("kilos") or (0.25 if is_small else 2.0)) * qty
-    volumen = int(sp.get("volumen") or (1200 if is_small else 31958)) * qty
-    valor_declarado = int(sp.get("valor_declarado") or (5000 if is_small else 180000))
+    kilos = float(sp.get("kilos") or (0.2 if is_small else 1.5)) * qty
+    volumen = int(sp.get("volumen") or (540 if is_small else 5400)) * qty
+    valor_declarado = int(sp.get("valor_declarado") or (5000 if is_small else 10000))
 
     now_ts = time.time()
     cache_key = (
