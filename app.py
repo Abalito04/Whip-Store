@@ -575,6 +575,8 @@ def ensure_schema_updates():
         prod_cols = {c["name"] for c in inspector.get_columns("products")}
         if "cash_price" not in prod_cols:
             db.session.execute(text("ALTER TABLE products ADD COLUMN cash_price INTEGER"))
+        if "local_list_price" not in prod_cols:
+            db.session.execute(text("ALTER TABLE products ADD COLUMN local_list_price INTEGER"))
         if "is_outlet" not in prod_cols:
             db.session.execute(text("ALTER TABLE products ADD COLUMN is_outlet BOOLEAN DEFAULT FALSE"))
         if "subcategory" not in prod_cols:
@@ -1807,6 +1809,9 @@ def api_admin_product(product_id):
             product.description = str(data["description"] or "").strip()
         if "price" in data:
             product.price = max(0, int(data["price"]))
+        if "local_list_price" in data:
+            llp = data["local_list_price"]
+            product.local_list_price = int(llp) if llp and int(llp) > 0 else None
         if "cash_price" in data:
             cp = data["cash_price"]
             product.cash_price = int(cp) if cp and int(cp) > 0 else None
@@ -1898,6 +1903,8 @@ def api_admin_create_product():
     cat_slug = (data.get("category_slug") or "cascos").strip()
     cat = Category.query.filter_by(slug=cat_slug).first() or Category.query.first()
     price = max(1000, int(data.get("price") or 350000))
+    llp_raw = data.get("local_list_price")
+    local_list_price = int(llp_raw) if llp_raw and int(llp_raw) > 0 else None
     cp_raw = data.get("cash_price")
     cash_price = int(cp_raw) if cp_raw and int(cp_raw) > 0 else None
     cap_raw = data.get("compare_at_price")
@@ -1923,6 +1930,7 @@ def api_admin_create_product():
         brand=brand,
         category=cat,
         price=price,
+        local_list_price=local_list_price,
         cash_price=cash_price,
         compare_at_price=compare_at_price,
         transfer_discount=15,
@@ -2242,8 +2250,10 @@ def api_admin_import_products():
                 elif sub_raw:
                     subcategory = "competicion"
 
-            # Cálculo de precio: usa precio_lista directo (o calculado desde costo + margen si la fórmula no estaba cacheada)
-            price = _clean_int(r.get("precio_lista") or r.get("precio"), 0)
+            # Cálculo de precio: usa precio_3_sin_interes / precio_lista directo
+            price = _clean_int(r.get("precio_3_sin_interes") or r.get("precio_3_cuotas") or r.get("precio_lista") or r.get("precio"), 0)
+            local_list_val = _clean_int(r.get("precio_lista_local"), 0)
+            local_list_price = local_list_val if local_list_val > 0 else None
             costo_neto = _clean_float(r.get("costo_neto"), 0.0)
             iva_pct = _clean_float(r.get("iva_pct"), 0.0)
             costo_compra = _clean_float(r.get("costo_compra"), 0.0)
@@ -2298,6 +2308,7 @@ def api_admin_import_products():
                 category=cat,
                 subcategory=subcategory,
                 price=price,
+                local_list_price=local_list_price,
                 cash_price=cash_price,
                 compare_at_price=compare_at_price,
                 transfer_discount=transfer_discount,
@@ -2557,6 +2568,11 @@ def api_pos_create_sale():
         )
         variant_map = {v.id: v for v in locked_variants}
 
+        price_mode = str(data.get("price_mode") or "").strip().upper()
+        apply_transfer_discount = bool(data.get("apply_transfer_discount", False))
+        if price_mode not in ("CASH", "LIST_LOCAL", "INSTALLMENTS_3"):
+            price_mode = "CASH" if apply_transfer_discount else "INSTALLMENTS_3"
+
         subtotal = 0
         order_items_to_create = []
 
@@ -2579,18 +2595,19 @@ def api_pos_create_sale():
                     409,
                 )
 
-            unit_price = price_overrides.get(variant_id, variant.product.price)
+            if price_mode == "CASH":
+                default_unit = variant.product.transfer_price
+            elif price_mode == "LIST_LOCAL":
+                default_unit = variant.product.local_list_price or variant.product.price
+            else:
+                default_unit = variant.product.price
+
+            unit_price = price_overrides.get(variant_id, default_unit)
             subtotal += unit_price * qty
             order_items_to_create.append((variant, qty, unit_price))
 
         manual_discount = max(0, int(data.get("discount_amount") or 0))
-        apply_transfer_discount = bool(data.get("apply_transfer_discount", False))
-        auto_discount = (
-            sum(max(0, (v.product.price - v.product.transfer_price)) * q for v, q, _ in order_items_to_create)
-            if apply_transfer_discount
-            else 0
-        )
-        discount_amount = min(subtotal, manual_discount + auto_discount)
+        discount_amount = min(subtotal, manual_discount)
         total = max(0, subtotal - discount_amount)
 
         last_order = Order.query.order_by(Order.order_number.desc()).with_for_update().first()

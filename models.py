@@ -33,7 +33,8 @@ class Product(db.Model):
     slug = db.Column(db.String(160), unique=True, nullable=False)
     brand = db.Column(db.String(80), nullable=False)
     description = db.Column(db.Text, default="")
-    price = db.Column(db.Integer, nullable=False)
+    price = db.Column(db.Integer, nullable=False)  # Precio 3 s/interés (Web + Local)
+    local_list_price = db.Column(db.Integer, nullable=True)  # Precio de Lista (solo venta en el local)
     cash_price = db.Column(db.Integer, nullable=True)  # Precio Efectivo / Transferencia
     compare_at_price = db.Column(db.Integer, nullable=True)
     transfer_discount = db.Column(db.Integer, default=15)
@@ -82,6 +83,7 @@ class Product(db.Model):
             "brand": self.brand,
             "description": self.description,
             "price": self.price,
+            "local_list_price": self.local_list_price,
             "cash_price": self.cash_price,
             "compare_at_price": self.compare_at_price,
             "transfer_discount": self.transfer_discount,

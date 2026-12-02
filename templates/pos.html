@@ -171,10 +171,14 @@
               <input type="text" id="posPaymentRef" placeholder="Ej: Nro. de transferencia / cupón" style="height:36px; font-size:13px;">
             </div>
 
-            <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--ink); cursor:pointer;">
-              <input type="checkbox" id="posApplyTransferDiscount" checked onchange="window.WhipPOS.renderCart()">
-              <span>Usar <strong>Precio Efectivo / Transferencia</strong></span>
-            </label>
+            <div>
+              <label style="display:block; font-size:11px; font-weight:700; color:var(--muted); margin-bottom:5px; text-transform:uppercase;">Precio a cobrar</label>
+              <div class="pos-choice-grid" id="posPriceModeGroup">
+                <button type="button" class="pos-choice-btn active" data-val="CASH" onclick="window.WhipPOS.setPriceMode('CASH', this)">💵 Ef / Transf.</button>
+                <button type="button" class="pos-choice-btn" data-val="LIST_LOCAL" onclick="window.WhipPOS.setPriceMode('LIST_LOCAL', this)">🏪 Lista Local</button>
+                <button type="button" class="pos-choice-btn" data-val="INSTALLMENTS_3" onclick="window.WhipPOS.setPriceMode('INSTALLMENTS_3', this)">💳 3 s/interés</button>
+              </div>
+            </div>
 
             <div class="form-grid" style="gap:8px;">
               <div class="field">
@@ -464,9 +468,10 @@
             <option value="casual">Casual / Informal</option>
           </select>
         </div>
-        <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:10px;">
-          <div class="field"><label>Precio Lista / Tarjetas *</label><input type="text" inputmode="decimal" class="ars-price-input" id="pnpPrice" value="350.000" required></div>
-          <div class="field"><label>Precio Efectivo / Transf.</label><input type="text" inputmode="decimal" class="ars-price-input" id="pnpCashPrice" placeholder="Igual a Precio Lista si vacío"></div>
+        <div style="display:grid; grid-template-columns:repeat(2,1fr); gap:10px;">
+          <div class="field"><label>Precio 3 s/interés *</label><input type="text" inputmode="decimal" class="ars-price-input" id="pnpPrice" value="350.000" required></div>
+          <div class="field"><label>Precio de Lista (Local)</label><input type="text" inputmode="decimal" class="ars-price-input" id="pnpLocalListPrice" placeholder="Solo venta en el local"></div>
+          <div class="field"><label>Precio Efectivo / Transf.</label><input type="text" inputmode="decimal" class="ars-price-input" id="pnpCashPrice" placeholder="Igual a 3 s/interés si vacío"></div>
           <div class="field"><label>Precio tachado (oferta)</label><input type="text" inputmode="decimal" class="ars-price-input" id="pnpComparePrice" placeholder="Sin oferta"></div>
         </div>
         <div class="form-grid" style="align-items:center;">
@@ -543,9 +548,10 @@
             <option value="casual">Casual / Informal</option>
           </select>
         </div>
-        <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:10px;">
-          <div class="field"><label>Precio Lista / Tarjetas *</label><input type="text" inputmode="decimal" class="ars-price-input" id="epPrice" required></div>
-          <div class="field"><label>Precio Efectivo / Transf.</label><input type="text" inputmode="decimal" class="ars-price-input" id="epCashPrice" placeholder="Igual a Precio Lista si vacío"></div>
+        <div style="display:grid; grid-template-columns:repeat(2,1fr); gap:10px;">
+          <div class="field"><label>Precio 3 s/interés *</label><input type="text" inputmode="decimal" class="ars-price-input" id="epPrice" required></div>
+          <div class="field"><label>Precio de Lista (Local)</label><input type="text" inputmode="decimal" class="ars-price-input" id="epLocalListPrice" placeholder="Solo venta en el local"></div>
+          <div class="field"><label>Precio Efectivo / Transf.</label><input type="text" inputmode="decimal" class="ars-price-input" id="epCashPrice" placeholder="Igual a 3 s/interés si vacío"></div>
           <div class="field"><label>Precio tachado (oferta)</label><input type="text" inputmode="decimal" class="ars-price-input" id="epComparePrice" placeholder="Sin oferta"></div>
         </div>
         <div style="display:flex; gap:18px; flex-wrap:wrap; font-size:13px;">
@@ -615,7 +621,10 @@
           <div id="barcodeQtyControls" style="display:flex; flex-wrap:wrap; gap:10px;"></div>
           <div style="display:flex; gap:16px; flex-wrap:wrap; margin-top:12px; padding-top:10px; border-top:1px solid var(--border); font-size:12.5px;">
             <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
-              <input type="checkbox" id="bcShowListPrice" checked onchange="window.WhipPOS.renderBarcodePreview()"> Mostrar Precio Lista
+              <input type="checkbox" id="bcShowListPrice" checked onchange="window.WhipPOS.renderBarcodePreview()"> Mostrar Precio 3 s/interés
+            </label>
+            <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+              <input type="checkbox" id="bcShowLocalListPrice" checked onchange="window.WhipPOS.renderBarcodePreview()"> Mostrar Precio Lista (Local)
             </label>
             <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
               <input type="checkbox" id="bcShowCashPrice" checked onchange="window.WhipPOS.renderBarcodePreview()"> Mostrar Precio Ef/Tr
@@ -720,6 +729,6 @@
   <div id="posToast" class="pos-toast"></div>
 {% endif %}
 
-<script src="{{ url_for('static', filename='js/pos.js') }}?v=27"></script>
+<script src="{{ url_for('static', filename='js/pos.js') }}?v=28"></script>
 </body>
 </html>

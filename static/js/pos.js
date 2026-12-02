@@ -90,6 +90,7 @@
     stockPageSize: 10,
     channel: "LOCAL",
     paymentMethod: "EFECTIVO",
+    priceMode: "CASH",
   };
 
   function toast(msg, isError = false) {
@@ -262,7 +263,8 @@
             <div class="pos-card-info">
               <div class="pos-card-brand">${esc(p.brand)}</div>
               <div class="pos-card-name">${esc(p.name)}</div>
-              <div class="pos-card-price">${fmt(p.price)}</div>
+              <div class="pos-card-price" style="font-size:12.5px;">3 s/int: ${fmt(p.price)}</div>
+              ${p.local_list_price ? `<div style="font-size:11px; color:#1d4ed8; font-weight:700;">Lista: ${fmt(p.local_list_price)}</div>` : ""}
               <div style="font-size:11px; color:#00a650; font-weight:700;">Ef/Tr: ${fmt(p.transfer_price)}</div>
             </div>
           </div>
@@ -286,7 +288,10 @@
     }
     // Múltiples talles disponibles -> abrir selector rápido
     document.getElementById("pickVariantTitle").textContent = p.name;
-    document.getElementById("pickVariantSub").textContent = `${p.brand} · Lista: ${fmt(p.price)} · Ef/Tr: ${fmt(p.transfer_price)}`;
+    document.getElementById("pickVariantSub").textContent =
+      `${p.brand} · 3 s/int: ${fmt(p.price)}` +
+      (p.local_list_price ? ` · Lista: ${fmt(p.local_list_price)}` : "") +
+      ` · Ef/Tr: ${fmt(p.transfer_price)}`;
     document.getElementById("pickVariantButtons").innerHTML = available
       .map(
         (v) => `<button type="button" class="btn btn-outline" style="height:52px; flex-direction:column; gap:2px; border-color:#111; color:#111;" onclick="window.WhipPOS.addVariant(${v.id}); document.getElementById('posPickVariantModal').classList.remove('open');">
@@ -330,6 +335,7 @@
         color: variant.color,
         sku: variant.sku,
         price: product.price,
+        local_list_price: product.local_list_price || null,
         transfer_price: product.transfer_price,
         stock: variant.stock,
         quantity: 1,
@@ -371,6 +377,12 @@
   }
 
   // ---------------- CART & CHECKOUT ----------------
+  function getActiveUnitPrice(item) {
+    if (state.priceMode === "CASH") return item.transfer_price || item.price;
+    if (state.priceMode === "LIST_LOCAL") return item.local_list_price || item.price;
+    return item.price;
+  }
+
   function renderCart() {
     const wrap = document.getElementById("posCartItems");
     const countLabel = document.getElementById("posCartCountLabel");
@@ -386,8 +398,8 @@
         .map(
           (item) => `<div class="pos-cart-row">
             <div class="pos-cart-row-info">
-              <div class="pos-cart-row-title">${item.name}</div>
-              <div class="pos-cart-row-sub">Talle ${item.size} · ${item.sku} · ${fmt(item.price)}</div>
+              <div class="pos-cart-row-title">${esc(item.name)}</div>
+              <div class="pos-cart-row-sub">Talle ${esc(item.size)} · ${esc(item.sku)} · ${fmt(getActiveUnitPrice(item))}</div>
             </div>
             <div class="pos-qty-ctrl">
               <button type="button" onclick="window.WhipPOS.changeQty(${item.variant_id}, -1)">-</button>
@@ -399,13 +411,9 @@
         .join("");
     }
 
-    const subtotal = state.cart.reduce((acc, i) => acc + i.price * i.quantity, 0);
-    const applyCashPrice = Boolean(document.getElementById("posApplyTransferDiscount")?.checked);
+    const subtotal = state.cart.reduce((acc, i) => acc + getActiveUnitPrice(i) * i.quantity, 0);
     const manualDesc = Math.max(0, parseInputARS(document.getElementById("posManualDiscount")?.value));
-    const autoCashDisc = applyCashPrice
-      ? state.cart.reduce((acc, i) => acc + Math.max(0, i.price - (i.transfer_price ?? i.price)) * i.quantity, 0)
-      : 0;
-    const discount = Math.min(subtotal, autoCashDisc + manualDesc);
+    const discount = Math.min(subtotal, manualDesc);
     const total = Math.max(0, subtotal - discount);
 
     document.getElementById("posSubtotal").textContent = fmt(subtotal);
@@ -441,12 +449,13 @@
     try {
       const payRef = (document.getElementById("posPaymentRef")?.value || "").trim();
       const payload = {
-        items: state.cart.map((c) => ({ variant_id: c.variant_id, quantity: c.quantity, unit_price: c.price })),
+        items: state.cart.map((c) => ({ variant_id: c.variant_id, quantity: c.quantity, unit_price: getActiveUnitPrice(c) })),
         channel: state.channel,
         payment_method: state.paymentMethod,
+        price_mode: state.priceMode,
         payment_ref: payRef,
         notes: payRef ? `Comp: ${payRef}` : "",
-        apply_transfer_discount: Boolean(document.getElementById("posApplyTransferDiscount")?.checked),
+        apply_transfer_discount: state.priceMode === "CASH",
         discount_amount: parseInputARS(document.getElementById("posManualDiscount")?.value),
         customer_name: document.getElementById("posCustomerName")?.value.trim() || "Cliente Mostrador",
         customer_phone: document.getElementById("posCustomerPhone")?.value.trim() || "-",
@@ -1049,15 +1058,17 @@
               <td>
                 <div style="display:flex; flex-direction:column; gap:5px;">
                   <div style="display:flex; align-items:center; gap:5px;">
-                    <span style="font-size:10.5px; color:#6b7280; min-width:38px;">Lista:</span>
+                    <span style="font-size:10.5px; color:#6b7280; min-width:46px; font-weight:700;">3 s/int:</span>
                     <input type="text" inputmode="decimal" class="ars-price-input" id="price-in-${p.id}" value="${fmtInputARS(p.price)}" style="width:108px; height:28px; padding:0 7px; border-radius:6px; border:1px solid #d1d5db; background:#fff; color:#111; font-weight:700; font-size:12px;">
                   </div>
-                  <div style="display:flex; flex-direction:column; gap:5px;">
-                    <div style="display:flex; align-items:center; gap:5px;">
-                      <span style="font-size:10.5px; color:#00a650; min-width:38px; font-weight:700;">Ef/Tr:</span>
-                      <input type="text" inputmode="decimal" class="ars-price-input" id="cash-in-${p.id}" value="${fmtInputARS(p.cash_price || p.transfer_price)}" style="width:108px; height:28px; padding:0 7px; border-radius:6px; border:1px solid #86efac; background:#f0fdf4; color:#065f46; font-weight:700; font-size:12px;">
-                      <button type="button" class="btn btn-outline" style="height:28px; padding:0 8px; font-size:11px;" onclick="window.WhipPOS.savePrice(${p.id})">Guardar</button>
-                    </div>
+                  <div style="display:flex; align-items:center; gap:5px;">
+                    <span style="font-size:10.5px; color:#1d4ed8; min-width:46px; font-weight:700;">Lista:</span>
+                    <input type="text" inputmode="decimal" class="ars-price-input" id="local-list-in-${p.id}" value="${p.local_list_price ? fmtInputARS(p.local_list_price) : ""}" placeholder="Solo local" style="width:108px; height:28px; padding:0 7px; border-radius:6px; border:1px solid #93c5fd; background:#eff6ff; color:#1e40af; font-weight:700; font-size:12px;">
+                  </div>
+                  <div style="display:flex; align-items:center; gap:5px;">
+                    <span style="font-size:10.5px; color:#00a650; min-width:46px; font-weight:700;">Ef/Tr:</span>
+                    <input type="text" inputmode="decimal" class="ars-price-input" id="cash-in-${p.id}" value="${fmtInputARS(p.cash_price || p.transfer_price)}" style="width:108px; height:28px; padding:0 7px; border-radius:6px; border:1px solid #86efac; background:#f0fdf4; color:#065f46; font-weight:700; font-size:12px;">
+                    <button type="button" class="btn btn-outline" style="height:28px; padding:0 8px; font-size:11px;" onclick="window.WhipPOS.savePrice(${p.id})">Guardar</button>
                   </div>
                 </div>
               </td>
@@ -1140,12 +1151,13 @@
 
   async function savePrice(productId) {
     const val = parseInputARS(document.getElementById(`price-in-${productId}`)?.value);
+    const localListVal = parseInputARS(document.getElementById(`local-list-in-${productId}`)?.value) || null;
     const cashVal = parseInputARS(document.getElementById(`cash-in-${productId}`)?.value) || null;
-    if (val <= 0) return toast("Precio lista inválido", true);
+    if (val <= 0) return toast("Precio 3 s/interés inválido", true);
     const res = await fetch(`/api/admin/product/${productId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ price: val, cash_price: cashVal }),
+      body: JSON.stringify({ price: val, local_list_price: localListVal, cash_price: cashVal }),
     });
     const data = await res.json();
     if (data.ok) {
@@ -1400,6 +1412,7 @@
     const epSubSel = document.getElementById("epSubcategory");
     if (epSubSel) epSubSel.value = p.subcategory || "competicion";
     document.getElementById("epPrice").value = fmtInputARS(p.price || 0);
+    document.getElementById("epLocalListPrice").value = p.local_list_price ? fmtInputARS(p.local_list_price) : "";
     document.getElementById("epCashPrice").value = fmtInputARS(p.cash_price || p.transfer_price || 0);
     document.getElementById("epComparePrice").value = p.compare_at_price ? fmtInputARS(p.compare_at_price) : "";
     document.getElementById("epIsActive").checked = Boolean(p.is_active);
@@ -1475,6 +1488,7 @@
       category_slug: document.getElementById("epCategory").value,
       subcategory: document.getElementById("epCategory").value === "indumentaria" ? (document.getElementById("epSubcategory")?.value || "competicion") : "",
       price: parseInputARS(document.getElementById("epPrice").value),
+      local_list_price: parseInputARS(document.getElementById("epLocalListPrice").value) || null,
       cash_price: parseInputARS(document.getElementById("epCashPrice").value) || null,
       compare_at_price: parseInputARS(document.getElementById("epComparePrice").value) || null,
       is_active: document.getElementById("epIsActive").checked,
@@ -1586,6 +1600,7 @@
       category_slug: document.getElementById("pnpCategory").value,
       subcategory: document.getElementById("pnpCategory").value === "indumentaria" ? (document.getElementById("pnpSubcategory")?.value || "competicion") : "",
       price: parseInputARS(document.getElementById("pnpPrice").value),
+      local_list_price: parseInputARS(document.getElementById("pnpLocalListPrice").value) || null,
       cash_price: parseInputARS(document.getElementById("pnpCashPrice").value) || null,
       compare_at_price: parseInputARS(document.getElementById("pnpComparePrice").value) || null,
       color: document.getElementById("pnpColor").value.trim(),
@@ -1606,6 +1621,7 @@
     if (data.ok) {
       document.getElementById("posNewProductModal").classList.remove("open");
       document.getElementById("pnpName").value = "";
+      document.getElementById("pnpLocalListPrice").value = "";
       document.getElementById("pnpComparePrice").value = "";
       document.getElementById("pnpCashPrice").value = "";
       document.getElementById("pnpDescription").value = "";
@@ -1648,6 +1664,7 @@
     if (!area || !barcodeProduct) return;
 
     const showList = Boolean(document.getElementById("bcShowListPrice")?.checked);
+    const showLocalList = Boolean(document.getElementById("bcShowLocalListPrice")?.checked);
     const showCash = Boolean(document.getElementById("bcShowCashPrice")?.checked);
     const inputs = Array.from(document.querySelectorAll("#barcodeQtyControls .bc-qty-input"));
 
@@ -1666,7 +1683,10 @@
         card.className = "barcode-label";
         const svgId = `bc-svg-${vid}-${i}`;
         const priceParts = [];
-        if (showList) priceParts.push(`<span>Lista: ${fmt(barcodeProduct.price)}</span>`);
+        if (showList) priceParts.push(`<span>3 s/int: ${fmt(barcodeProduct.price)}</span>`);
+        if (showLocalList && barcodeProduct.local_list_price) {
+          priceParts.push(`<span>Lista: ${fmt(barcodeProduct.local_list_price)}</span>`);
+        }
         if (showCash) priceParts.push(`<span>Ef/Tr: ${fmt(barcodeProduct.transfer_price)}</span>`);
 
         card.innerHTML = `
@@ -1888,12 +1908,27 @@
       document.querySelectorAll("#posChannelGroup .pos-choice-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
     },
+    setPriceMode(mode, btn) {
+      state.priceMode = mode;
+      document.querySelectorAll("#posPriceModeGroup .pos-choice-btn").forEach((b) => {
+        b.classList.toggle("active", btn ? b === btn : b.dataset.val === mode);
+      });
+      renderCart();
+    },
     setPayment(pm, btn) {
       state.paymentMethod = pm;
       document.querySelectorAll("#posPaymentGroup .pos-choice-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
-      const chk = document.getElementById("posApplyTransferDiscount");
-      if (chk) chk.checked = pm === "EFECTIVO" || pm === "TRANSFERENCIA";
+      const autoMode =
+        pm === "EFECTIVO" || pm === "TRANSFERENCIA"
+          ? "CASH"
+          : pm === "DEBITO"
+          ? "LIST_LOCAL"
+          : "INSTALLMENTS_3";
+      state.priceMode = autoMode;
+      document.querySelectorAll("#posPriceModeGroup .pos-choice-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.val === autoMode);
+      });
 
       const refWrap = document.getElementById("posPaymentRefWrap");
       const refLabel = document.getElementById("posPaymentRefLabel");
