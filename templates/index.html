@@ -171,7 +171,7 @@
 
 {% block scripts %}
 <script>
-  // Filtrado por categoría -> despliegue de marcas, ordenamiento y paginación (10 ítems por página)
+  // Filtrado por categoría -> despliegue de marcas, ordenamiento y paginación (12 ítems por página)
   (function () {
     const grid = document.getElementById("homeCatalogGrid");
     const pagWrap = document.getElementById("homeCatalogPagination");
@@ -184,7 +184,7 @@
     const sortSelect = document.getElementById("homeSortSelect");
     if (!grid) return;
 
-    const PAGE_SIZE = 10;
+    const PAGE_SIZE = 12;
     const CAT_LABELS = {
       cascos: "Cascos",
       indumentaria: "Indumentaria",
@@ -268,7 +268,7 @@
       const start = (currentPage - 1) * PAGE_SIZE;
       const pageCards = new Set(matching.slice(start, start + PAGE_SIZE));
 
-      // Reordenar DOM y mostrar solo los 10 de la página actual
+      // Reordenar DOM y mostrar solo los 12 de la página actual
       allCards.forEach((card) => {
         card.style.display = "none";
       });

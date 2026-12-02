@@ -72,7 +72,7 @@
     const pagWrap = document.getElementById("catCatalogPagination");
     if (!grid || !pagWrap) return;
 
-    const PAGE_SIZE = 10;
+    const PAGE_SIZE = 12;
     const cards = Array.from(grid.children);
     let currentPage = 1;
     const totalPages = Math.max(1, Math.ceil(cards.length / PAGE_SIZE));
