@@ -1753,99 +1753,212 @@
       return;
     }
 
-    const groups = new Map();
+    const MONTHS_ES = [
+      "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
+      "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre",
+    ];
+    const DAYS_ES = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
+
+    const pad2 = (n) => String(n).padStart(2, "0");
+    const parseArDate = (dateStr) => {
+      const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec((dateStr || "").trim());
+      if (!m) return null;
+      return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+    };
+    const getWeekBounds = (d) => {
+      const dow = (d.getDay() + 6) % 7; // Lunes = 0 ... Domingo = 6
+      const mon = new Date(d.getFullYear(), d.getMonth(), d.getDate() - dow);
+      const sun = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 6);
+      const key = `${mon.getFullYear()}-${pad2(mon.getMonth() + 1)}-${pad2(mon.getDate())}`;
+      const label = `Semana del ${pad2(mon.getDate())}/${pad2(mon.getMonth() + 1)} al ${pad2(sun.getDate())}/${pad2(sun.getMonth() + 1)}`;
+      return { key, label };
+    };
+
+    const now = new Date();
+    const todayKey = `${pad2(now.getDate())}/${pad2(now.getMonth() + 1)}/${now.getFullYear()}`;
+    const currentMonthKey = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}`;
+    const currentWeekKey = getWeekBounds(now).key;
+    const isUrgentFilter = state.salesFilter === "PENDING" || state.salesFilter === "TO_SHIP";
+
+    // Jerarquía: Mes -> Semana -> Día
+    const monthsMap = new Map();
+    let hasTodayOrders = false;
+
     for (const o of filtered) {
       const dateKey = (o.created_at || "Sin fecha").split(" ")[0];
-      if (!groups.has(dateKey)) groups.set(dateKey, []);
-      groups.get(dateKey).push(o);
+      const dt = parseArDate(dateKey);
+      if (dateKey === todayKey) hasTodayOrders = true;
+
+      const monthKey = dt ? `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}` : "0000-00";
+      const monthLabel = dt ? `${MONTHS_ES[dt.getMonth()]} ${dt.getFullYear()}` : "Sin fecha";
+      const weekInfo = dt ? getWeekBounds(dt) : { key: "0000-00-00", label: "Sin fecha" };
+      const dayLabel = dt ? `${DAYS_ES[dt.getDay()]} ${dateKey}` : dateKey;
+
+      if (!monthsMap.has(monthKey)) {
+        monthsMap.set(monthKey, { key: monthKey, label: monthLabel, orders: [], weeks: new Map() });
+      }
+      const mObj = monthsMap.get(monthKey);
+      mObj.orders.push(o);
+
+      if (!mObj.weeks.has(weekInfo.key)) {
+        mObj.weeks.set(weekInfo.key, { key: weekInfo.key, label: weekInfo.label, orders: [], days: new Map() });
+      }
+      const wObj = mObj.weeks.get(weekInfo.key);
+      wObj.orders.push(o);
+
+      if (!wObj.days.has(dateKey)) {
+        wObj.days.set(dateKey, { key: dateKey, label: dayLabel, orders: [] });
+      }
+      wObj.days.get(dateKey).orders.push(o);
     }
 
-    let gIdx = 0;
-    const htmlParts = [];
-    for (const [dateKey, list] of groups.entries()) {
-      const openAttr = gIdx === 0 ? "open" : "";
-      gIdx++;
-      const dayPaidTotal = list.filter((o) => o.payment_status === "PAID").reduce((s, o) => s + (o.total || 0), 0);
+    const renderOrderRow = (o) => {
+      const ch = o.channel || "WEB";
+      const timePart = (o.created_at || "").split(" ")[1] || "";
+      const itemsSummary = (o.items || []).map((i) => `${i.quantity}x ${i.product_name} (${i.variant_label})`).join(" · ");
+      return `<tr>
+        <td><strong>#${o.order_number}</strong></td>
+        <td>
+          <span class="ch-badge ch-${ch}">${ch}</span>
+          <div style="font-size:11px; color:#6b7280; margin-top:3px;">${timePart || o.created_at}</div>
+        </td>
+        <td>
+          <strong>${esc(o.customer_name)}</strong>
+          <div style="font-size:11.5px; color:#6b7280; max-width:260px;">${esc(itemsSummary)}</div>
+          ${
+            ch === "WEB" && (o.shipping_option || "").toUpperCase() !== "RETIRO_LOCAL" && o.shipping_address
+              ? `<div style="font-size:11px; color:#4b5563; margin-top:3px; max-width:260px;">📍 ${esc(o.shipping_address)}, ${esc(o.city || "")}${o.province ? `, ${esc(o.province)}` : ""} (CP ${esc(o.postal_code || "")})${o.customer_dni ? ` · DNI ${esc(o.customer_dni)}` : ""}</div>`
+              : ""
+          }
+        </td>
+        <td>
+          <strong>${fmt(o.total)}</strong>
+          <div style="font-size:11px; color:#6b7280;">${esc(o.payment_method)}</div>
+          ${o.notes ? `<div style="font-size:10.5px; color:#111; font-family:monospace;">${esc(o.notes)}</div>` : ""}
+        </td>
+        <td>
+          <select onchange="window.WhipPOS.updateOrderField(${o.id}, 'payment_status', this.value)" style="height:30px; border-radius:7px; border:1px solid #d1d5db; background:#fff; color:#111; font-size:12px; padding:0 6px;">
+            <option value="PENDING" ${o.payment_status === "PENDING" ? "selected" : ""}>Pendiente</option>
+            <option value="PAID" ${o.payment_status === "PAID" ? "selected" : ""}>Pagado</option>
+            <option value="CANCELLED" ${o.payment_status === "CANCELLED" ? "selected" : ""}>Cancelado</option>
+          </select>
+        </td>
+        <td>
+          <div style="display:flex; flex-direction:column; gap:4px;">
+            <select onchange="window.WhipPOS.updateOrderField(${o.id}, 'shipping_status', this.value)" style="height:28px; border-radius:7px; border:1px solid #d1d5db; background:#fff; color:#111; font-size:11.5px; padding:0 6px;">
+              <option value="UNFULFILLED" ${o.shipping_status === "UNFULFILLED" ? "selected" : ""}>Sin preparar</option>
+              <option value="PREPARING" ${o.shipping_status === "PREPARING" ? "selected" : ""}>Preparando</option>
+              <option value="SHIPPED" ${o.shipping_status === "SHIPPED" ? "selected" : ""}>Enviado</option>
+              <option value="DELIVERED" ${o.shipping_status === "DELIVERED" ? "selected" : ""}>Entregado</option>
+            </select>
+            ${ch === "WEB" ? `<div style="display:flex; gap:4px;">
+              <input type="text" id="trk-${o.id}" value="${esc(o.tracking_code || "")}" placeholder="Tracking..." style="width:110px; height:26px; font-size:11px; padding:0 6px; border-radius:6px; border:1px solid #d1d5db; background:#fff; color:#111;">
+              <button type="button" class="btn btn-outline" style="height:26px; padding:0 6px; font-size:10.5px;" onclick="window.WhipPOS.saveTracking(${o.id})">OK</button>
+            </div>` : ""}
+            ${
+              ch === "WEB" && o.payment_status !== "CANCELLED" && (o.shipping_option || "").toUpperCase() !== "RETIRO_LOCAL"
+                ? o.andreani_pedido_id
+                  ? `<div style="display:flex; flex-direction:column; gap:3px; margin-top:2px;">
+                       <span style="font-size:10.5px; font-weight:700; color:#00a650;">✅ Andreani #${esc(o.andreani_pedido_id)}</span>
+                       <a href="https://pymes.andreani.com/ver-envios?tab=integraciones" target="_blank" rel="noopener" class="btn btn-outline" style="height:24px; padding:0 7px; font-size:10.5px; display:inline-flex; align-items:center; justify-content:center; text-decoration:none; border-color:#111; color:#111;">🖨️ Pagar / Etiqueta ↗</a>
+                     </div>`
+                  : `<button type="button" id="andreani-btn-${o.id}" class="btn btn-outline" style="height:26px; padding:0 8px; font-size:11px; margin-top:2px; border-color:#e63946; color:#e63946; font-weight:700;" onclick="window.WhipPOS.createAndreaniShipment(${o.id})">🚚 Enviar a Andreani</button>`
+                : ""
+            }
+          </div>
+        </td>
+        <td style="text-align:right; white-space:nowrap;">
+          <button type="button" class="btn btn-outline" style="height:30px; padding:0 10px; font-size:11.5px;" onclick="window.WhipPOS.reprintOrder(${o.id})">🧾 Ticket</button>
+          ${o.payment_status !== "CANCELLED" ? `<button type="button" class="btn btn-outline" style="height:30px; padding:0 10px; font-size:11.5px; border-color:#e63946; color:#e63946;" onclick="window.WhipPOS.cancelOrder(${o.id})">Anular</button>` : `<span style="font-size:11.5px; font-weight:700; color:#e63946; margin-left:6px;">Anulado</span>`}
+        </td>
+      </tr>`;
+    };
 
-      const rowsHtml = list
-        .map((o) => {
-          const ch = o.channel || "WEB";
-          const timePart = (o.created_at || "").split(" ")[1] || "";
-          const itemsSummary = (o.items || []).map((i) => `${i.quantity}x ${i.product_name} (${i.variant_label})`).join(" · ");
-          return `<tr>
-            <td><strong>#${o.order_number}</strong></td>
-            <td>
-              <span class="ch-badge ch-${ch}">${ch}</span>
-              <div style="font-size:11px; color:#6b7280; margin-top:3px;">${timePart || o.created_at}</div>
-            </td>
-            <td>
-              <strong>${esc(o.customer_name)}</strong>
-              <div style="font-size:11.5px; color:#6b7280; max-width:260px;">${esc(itemsSummary)}</div>
-              ${
-                ch === "WEB" && (o.shipping_option || "").toUpperCase() !== "RETIRO_LOCAL" && o.shipping_address
-                  ? `<div style="font-size:11px; color:#4b5563; margin-top:3px; max-width:260px;">📍 ${esc(o.shipping_address)}, ${esc(o.city || "")}${o.province ? `, ${esc(o.province)}` : ""} (CP ${esc(o.postal_code || "")})${o.customer_dni ? ` · DNI ${esc(o.customer_dni)}` : ""}</div>`
-                  : ""
-              }
-            </td>
-            <td>
-              <strong>${fmt(o.total)}</strong>
-              <div style="font-size:11px; color:#6b7280;">${esc(o.payment_method)}</div>
-              ${o.notes ? `<div style="font-size:10.5px; color:#111; font-family:monospace;">${esc(o.notes)}</div>` : ""}
-            </td>
-            <td>
-              <select onchange="window.WhipPOS.updateOrderField(${o.id}, 'payment_status', this.value)" style="height:30px; border-radius:7px; border:1px solid #d1d5db; background:#fff; color:#111; font-size:12px; padding:0 6px;">
-                <option value="PENDING" ${o.payment_status === "PENDING" ? "selected" : ""}>Pendiente</option>
-                <option value="PAID" ${o.payment_status === "PAID" ? "selected" : ""}>Pagado</option>
-                <option value="CANCELLED" ${o.payment_status === "CANCELLED" ? "selected" : ""}>Cancelado</option>
-              </select>
-            </td>
-            <td>
-              <div style="display:flex; flex-direction:column; gap:4px;">
-                <select onchange="window.WhipPOS.updateOrderField(${o.id}, 'shipping_status', this.value)" style="height:28px; border-radius:7px; border:1px solid #d1d5db; background:#fff; color:#111; font-size:11.5px; padding:0 6px;">
-                  <option value="UNFULFILLED" ${o.shipping_status === "UNFULFILLED" ? "selected" : ""}>Sin preparar</option>
-                  <option value="PREPARING" ${o.shipping_status === "PREPARING" ? "selected" : ""}>Preparando</option>
-                  <option value="SHIPPED" ${o.shipping_status === "SHIPPED" ? "selected" : ""}>Enviado</option>
-                  <option value="DELIVERED" ${o.shipping_status === "DELIVERED" ? "selected" : ""}>Entregado</option>
-                </select>
-                ${ch === "WEB" ? `<div style="display:flex; gap:4px;">
-                  <input type="text" id="trk-${o.id}" value="${esc(o.tracking_code || "")}" placeholder="Tracking..." style="width:110px; height:26px; font-size:11px; padding:0 6px; border-radius:6px; border:1px solid #d1d5db; background:#fff; color:#111;">
-                  <button type="button" class="btn btn-outline" style="height:26px; padding:0 6px; font-size:10.5px;" onclick="window.WhipPOS.saveTracking(${o.id})">OK</button>
-                </div>` : ""}
-                ${
-                  ch === "WEB" && o.payment_status !== "CANCELLED" && (o.shipping_option || "").toUpperCase() !== "RETIRO_LOCAL"
-                    ? o.andreani_pedido_id
-                      ? `<div style="display:flex; flex-direction:column; gap:3px; margin-top:2px;">
-                           <span style="font-size:10.5px; font-weight:700; color:#00a650;">✅ Andreani #${esc(o.andreani_pedido_id)}</span>
-                           <a href="https://pymes.andreani.com/ver-envios?tab=integraciones" target="_blank" rel="noopener" class="btn btn-outline" style="height:24px; padding:0 7px; font-size:10.5px; display:inline-flex; align-items:center; justify-content:center; text-decoration:none; border-color:#111; color:#111;">🖨️ Pagar / Etiqueta ↗</a>
-                         </div>`
-                      : `<button type="button" id="andreani-btn-${o.id}" class="btn btn-outline" style="height:26px; padding:0 8px; font-size:11px; margin-top:2px; border-color:#e63946; color:#e63946; font-weight:700;" onclick="window.WhipPOS.createAndreaniShipment(${o.id})">🚚 Enviar a Andreani</button>`
-                    : ""
-                }
+    const htmlParts = [];
+
+    if (!hasTodayOrders && !isUrgentFilter) {
+      htmlParts.push(`
+        <div class="card-panel" style="padding:12px 18px; background:#f0fdf4; border:1px solid #bbf7d0; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:0;">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <span style="background:#00a650; color:#fff; font-size:10.5px; font-weight:800; padding:2px 8px; border-radius:999px;">HOY</span>
+            <strong style="font-size:13.5px; color:#111;">${DAYS_ES[now.getDay()]} ${todayKey}</strong>
+            <span style="font-size:12.5px; color:#4b5563;">Todavía no hay ventas registradas hoy.</span>
+          </div>
+          <span style="font-size:12px; font-weight:700; color:#00a650;">Pagado: $ 0</span>
+        </div>
+      `);
+    }
+
+    for (const mObj of monthsMap.values()) {
+      const monthPaidTotal = mObj.orders.filter((o) => o.payment_status === "PAID").reduce((s, o) => s + (o.total || 0), 0);
+      const isCurrentMonth = mObj.key === currentMonthKey;
+      const monthOpenAttr = isCurrentMonth || isUrgentFilter ? "open" : "";
+
+      const weeksHtmlParts = [];
+      for (const wObj of mObj.weeks.values()) {
+        const weekPaidTotal = wObj.orders.filter((o) => o.payment_status === "PAID").reduce((s, o) => s + (o.total || 0), 0);
+        const isCurrentWeek = wObj.key === currentWeekKey;
+        const weekOpenAttr = isCurrentWeek || isUrgentFilter ? "open" : "";
+
+        const daysHtmlParts = [];
+        for (const dObj of wObj.days.values()) {
+          const dayPaidTotal = dObj.orders.filter((o) => o.payment_status === "PAID").reduce((s, o) => s + (o.total || 0), 0);
+          const isToday = dObj.key === todayKey;
+          const dayOpenAttr = isToday || isUrgentFilter ? "open" : "";
+          const rowsHtml = dObj.orders.map(renderOrderRow).join("");
+
+          daysHtmlParts.push(`
+            <details style="border:1px solid ${isToday ? "#86efac" : "#e5e7eb"}; border-radius:9px; background:#fff; overflow:hidden;" ${dayOpenAttr}>
+              <summary style="padding:10px 14px; background:${isToday ? "#f0fdf4" : "#ffffff"}; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; cursor:pointer; list-style:none;">
+                <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                  ${isToday ? `<span style="background:#00a650; color:#fff; font-size:10px; font-weight:800; padding:2px 7px; border-radius:999px;">HOY</span>` : ""}
+                  <strong style="font-size:13px; color:#111;">${isToday ? "📌" : "📅"} ${esc(dObj.label)}</strong>
+                  <span style="font-size:11.5px; font-weight:700; color:#6b7280;">${dObj.orders.length} pedido(s)</span>
+                  <span style="font-size:12px; font-weight:800; color:#00a650;">Pagado: ${fmt(dayPaidTotal)}</span>
+                </div>
+                <span style="font-size:11.5px; color:#4b5563; font-weight:700;">Ver día ▾</span>
+              </summary>
+              <div style="overflow-x:auto; border-top:1px solid #e5e7eb;">
+                <table class="data-table">
+                  <thead><tr><th>Pedido</th><th>Canal / Hora</th><th>Cliente y Productos</th><th>Total / Pago</th><th>Estado Pago</th><th>Envío / Tracking</th><th style="text-align:right;">Acciones</th></tr></thead>
+                  <tbody>${rowsHtml}</tbody>
+                </table>
               </div>
-            </td>
-            <td style="text-align:right; white-space:nowrap;">
-              <button type="button" class="btn btn-outline" style="height:30px; padding:0 10px; font-size:11.5px;" onclick="window.WhipPOS.reprintOrder(${o.id})">🧾 Ticket</button>
-              ${o.payment_status !== "CANCELLED" ? `<button type="button" class="btn btn-outline" style="height:30px; padding:0 10px; font-size:11.5px; border-color:#e63946; color:#e63946;" onclick="window.WhipPOS.cancelOrder(${o.id})">Anular</button>` : `<span style="font-size:11.5px; font-weight:700; color:#e63946; margin-left:6px;">Anulado</span>`}
-            </td>
-          </tr>`;
-        })
-        .join("");
+            </details>
+          `);
+        }
+
+        weeksHtmlParts.push(`
+          <details style="border:1px solid #e5e7eb; border-radius:10px; background:#f8f9fa; overflow:hidden;" ${weekOpenAttr}>
+            <summary style="padding:10px 14px; background:#f8f9fa; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; cursor:pointer; list-style:none;">
+              <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                <strong style="font-size:13px; color:#111;">📆 ${esc(wObj.label)}</strong>
+                ${isCurrentWeek ? `<span style="background:#111; color:#fff; font-size:10px; font-weight:700; padding:2px 7px; border-radius:999px;">Semana actual</span>` : ""}
+                <span style="font-size:12px; font-weight:700; color:#6b7280;">${wObj.orders.length} pedido(s) · ${wObj.days.size} día(s)</span>
+                <span style="font-size:12px; font-weight:800; color:#00a650;">Pagado: ${fmt(weekPaidTotal)}</span>
+              </div>
+              <span style="font-size:11.5px; color:#4b5563; font-weight:700;">Desplegar ▾</span>
+            </summary>
+            <div style="padding:10px 12px; display:flex; flex-direction:column; gap:8px; border-top:1px solid #e5e7eb; background:#fff;">
+              ${daysHtmlParts.join("")}
+            </div>
+          </details>
+        `);
+      }
 
       htmlParts.push(`
-        <details class="card-panel" style="padding:0; overflow:hidden; margin-bottom:0;" ${openAttr}>
-          <summary style="padding:13px 18px; background:#f8f9fa; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; cursor:pointer; list-style:none;">
+        <details class="card-panel" style="padding:0; overflow:hidden; margin-bottom:0;" ${monthOpenAttr}>
+          <summary style="padding:13px 18px; background:#f3f4f6; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; cursor:pointer; list-style:none;">
             <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
-              <strong style="font-size:14px; color:#111;">📅 ${dateKey}</strong>
-              <span style="font-size:12px; font-weight:700; color:#6b7280;">${list.length} pedido(s)</span>
-              <span style="font-size:12.5px; font-weight:800; color:#00a650;">Pagado: ${fmt(dayPaidTotal)}</span>
+              <strong style="font-size:14.5px; color:#111;">🗓️ ${esc(mObj.label)}</strong>
+              ${isCurrentMonth ? `<span style="background:#111; color:#fff; font-size:10.5px; font-weight:700; padding:2px 8px; border-radius:999px;">Mes actual</span>` : ""}
+              <span style="font-size:12px; font-weight:700; color:#6b7280;">${mObj.orders.length} pedido(s) · ${mObj.weeks.size} semana(s)</span>
+              <span style="font-size:13px; font-weight:800; color:#00a650;">Pagado: ${fmt(monthPaidTotal)}</span>
             </div>
             <span style="font-size:12px; color:#4b5563; font-weight:700;">Desplegar ▾</span>
           </summary>
-          <div style="overflow-x:auto; border-top:1px solid #e5e7eb;">
-            <table class="data-table">
-              <thead><tr><th>Pedido</th><th>Canal / Hora</th><th>Cliente y Productos</th><th>Total / Pago</th><th>Estado Pago</th><th>Envío / Tracking</th><th style="text-align:right;">Acciones</th></tr></thead>
-              <tbody>${rowsHtml}</tbody>
-            </table>
+          <div style="padding:12px 14px; display:flex; flex-direction:column; gap:10px; border-top:1px solid #e5e7eb; background:#fff;">
+            ${weeksHtmlParts.join("")}
           </div>
         </details>
       `);

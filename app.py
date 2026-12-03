@@ -2686,7 +2686,7 @@ def api_pos_state():
     products = Product.query.order_by(Product.is_active.desc(), Product.brand.asc(), Product.name.asc()).all()
     active_session = CashSession.query.filter_by(status="OPEN").order_by(CashSession.id.desc()).first()
     closed_sessions = CashSession.query.filter_by(status="CLOSED").order_by(CashSession.id.desc()).limit(10).all()
-    recent_sales = Order.query.order_by(Order.id.desc()).limit(60).all()
+    recent_sales = Order.query.order_by(Order.id.desc()).limit(500).all()
     recent_movements = StockMovement.query.order_by(StockMovement.id.desc()).limit(80).all()
 
     low_stock = []
