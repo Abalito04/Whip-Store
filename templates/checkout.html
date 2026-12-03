@@ -39,9 +39,13 @@
         <div class="card-panel">
           <h2 style="margin:0 0 16px; font-size:16px; font-weight:800;">1. Datos de contacto</h2>
           <div class="form-grid">
-            <div class="field form-full">
+            <div class="field">
               <label>Nombre y Apellido *</label>
               <input type="text" id="coName" required placeholder="Ej: Matías Abalo">
+            </div>
+            <div class="field">
+              <label>DNI *</label>
+              <input type="text" id="coDni" inputmode="numeric" required placeholder="Ej: 38123456" maxlength="12">
             </div>
             <div class="field">
               <label>Email *</label>
@@ -734,7 +738,7 @@
       errBox.style.display = "none";
 
       // Validar campos de contacto obligatorios
-      for (const id of ["coName", "coEmail", "coPhone"]) {
+      for (const id of ["coName", "coDni", "coEmail", "coPhone"]) {
         const inp = document.getElementById(id);
         if (inp && !inp.reportValidity()) return;
       }
@@ -792,6 +796,7 @@
       const cart = window.WhipStore.getCart();
       const payload = {
         customer_name: document.getElementById("coName").value,
+        customer_dni: document.getElementById("coDni").value,
         customer_email: document.getElementById("coEmail").value,
         customer_phone: document.getElementById("coPhone").value,
         shipping_address: deliveryMode === "ENVIO" ? document.getElementById("coAddress").value : "",

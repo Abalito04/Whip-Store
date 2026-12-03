@@ -131,15 +131,18 @@ class Order(db.Model):
     customer_name = db.Column(db.String(120), nullable=False)
     customer_email = db.Column(db.String(120), nullable=False)
     customer_phone = db.Column(db.String(50), nullable=False)
+    customer_dni = db.Column(db.String(20), default="")
     shipping_address = db.Column(db.String(200), nullable=False)
     postal_code = db.Column(db.String(20), nullable=False)
     city = db.Column(db.String(100), nullable=False)
     province = db.Column(db.String(100), nullable=False)
+    shipping_option = db.Column(db.String(40), default="")
 
     payment_method = db.Column(db.String(30), nullable=False)  # MERCADOPAGO | TRANSFERENCIA | EFECTIVO | DEBITO | CREDITO
     payment_status = db.Column(db.String(20), default="PENDING")  # PENDING | PAID | CANCELLED
     shipping_status = db.Column(db.String(20), default="UNFULFILLED")  # UNFULFILLED | PREPARING | SHIPPED | DELIVERED
     tracking_code = db.Column(db.String(80), default="")
+    andreani_pedido_id = db.Column(db.String(100), default="")
     mp_payment_id = db.Column(db.String(100), default="")
     channel = db.Column(db.String(20), default="WEB")  # WEB | LOCAL | WHATSAPP | INSTAGRAM
     notes = db.Column(db.String(255), default="")
@@ -162,14 +165,17 @@ class Order(db.Model):
             "customer_name": self.customer_name,
             "customer_email": self.customer_email,
             "customer_phone": self.customer_phone,
+            "customer_dni": self.customer_dni or "",
             "shipping_address": self.shipping_address,
             "postal_code": self.postal_code,
             "city": self.city,
             "province": self.province,
+            "shipping_option": self.shipping_option or "",
             "payment_method": self.payment_method,
             "payment_status": self.payment_status,
             "shipping_status": self.shipping_status,
             "tracking_code": self.tracking_code or "",
+            "andreani_pedido_id": self.andreani_pedido_id or "",
             "mp_payment_id": self.mp_payment_id or "",
             "channel": self.channel or "WEB",
             "notes": self.notes or "",

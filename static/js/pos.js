@@ -1781,6 +1781,11 @@
             <td>
               <strong>${esc(o.customer_name)}</strong>
               <div style="font-size:11.5px; color:#6b7280; max-width:260px;">${esc(itemsSummary)}</div>
+              ${
+                ch === "WEB" && (o.shipping_option || "").toUpperCase() !== "RETIRO_LOCAL" && o.shipping_address
+                  ? `<div style="font-size:11px; color:#4b5563; margin-top:3px; max-width:260px;">📍 ${esc(o.shipping_address)}, ${esc(o.city || "")}${o.province ? `, ${esc(o.province)}` : ""} (CP ${esc(o.postal_code || "")})${o.customer_dni ? ` · DNI ${esc(o.customer_dni)}` : ""}</div>`
+                  : ""
+              }
             </td>
             <td>
               <strong>${fmt(o.total)}</strong>
@@ -1806,6 +1811,16 @@
                   <input type="text" id="trk-${o.id}" value="${esc(o.tracking_code || "")}" placeholder="Tracking..." style="width:110px; height:26px; font-size:11px; padding:0 6px; border-radius:6px; border:1px solid #d1d5db; background:#fff; color:#111;">
                   <button type="button" class="btn btn-outline" style="height:26px; padding:0 6px; font-size:10.5px;" onclick="window.WhipPOS.saveTracking(${o.id})">OK</button>
                 </div>` : ""}
+                ${
+                  ch === "WEB" && o.payment_status !== "CANCELLED" && (o.shipping_option || "").toUpperCase() !== "RETIRO_LOCAL"
+                    ? o.andreani_pedido_id
+                      ? `<div style="display:flex; flex-direction:column; gap:3px; margin-top:2px;">
+                           <span style="font-size:10.5px; font-weight:700; color:#00a650;">✅ Andreani #${esc(o.andreani_pedido_id)}</span>
+                           <a href="https://pymes.andreani.com/ver-envios?tab=integraciones" target="_blank" rel="noopener" class="btn btn-outline" style="height:24px; padding:0 7px; font-size:10.5px; display:inline-flex; align-items:center; justify-content:center; text-decoration:none; border-color:#111; color:#111;">🖨️ Pagar / Etiqueta ↗</a>
+                         </div>`
+                      : `<button type="button" id="andreani-btn-${o.id}" class="btn btn-outline" style="height:26px; padding:0 8px; font-size:11px; margin-top:2px; border-color:#e63946; color:#e63946; font-weight:700;" onclick="window.WhipPOS.createAndreaniShipment(${o.id})">🚚 Enviar a Andreani</button>`
+                    : ""
+                }
               </div>
             </td>
             <td style="text-align:right; white-space:nowrap;">
@@ -1854,6 +1869,51 @@
   async function saveTracking(orderId) {
     const val = document.getElementById(`trk-${orderId}`)?.value.trim() || "";
     await updateOrderField(orderId, "tracking_code", val);
+  }
+
+  async function createAndreaniShipment(orderId) {
+    const o = state.recentSales.find((x) => x.id === orderId);
+    let dni = (o && o.customer_dni ? String(o.customer_dni) : "").replace(/\D/g, "");
+    if (!dni) {
+      const entered = window.prompt("Ingresá el DNI del destinatario (requerido por Andreani PyMEs):", "");
+      if (entered === null) return;
+      dni = entered.replace(/\D/g, "");
+      if (dni.length < 7) {
+        toast("Ingresá un DNI válido (7 u 8 dígitos).", true);
+        return;
+      }
+    }
+
+    const btn = document.getElementById(`andreani-btn-${orderId}`);
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Cargando...";
+    }
+
+    try {
+      const res = await fetch(`/api/admin/order/${orderId}/andreani-create`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dni }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        toast(`✅ Envío #${data.pedido_id} cargado en Andreani PyMEs`);
+        await loadState();
+      } else {
+        toast(data.error || "Error al crear envío en Andreani", true);
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "🚚 Enviar a Andreani";
+        }
+      }
+    } catch {
+      toast("Error de conexión con Andreani", true);
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "🚚 Enviar a Andreani";
+      }
+    }
   }
 
   async function cancelOrder(orderId) {
@@ -2036,6 +2096,7 @@
     },
     updateOrderField,
     saveTracking,
+    createAndreaniShipment,
     cancelOrder,
     async logout() {
       await fetch("/api/admin/logout", { method: "POST" });

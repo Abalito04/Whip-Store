@@ -60,6 +60,7 @@ _ANDREANI_WC_CACHE = {
     "access_token": "",
     "client_type": "pyme",
     "branch_origin": "",
+    "contratos": [],
     "expires_at": 0.0,
 }
 _ANDREANI_QUOTE_CACHE = {}
@@ -214,10 +215,192 @@ def _get_andreani_wc_session(credential_id, force_refresh=False):
             "access_token": access_token,
             "client_type": client_type,
             "branch_origin": branch_origin,
+            "contratos": info.get("contratos") if isinstance(info.get("contratos"), list) else [],
             "expires_at": now + 3600 * 4,
         }
     )
     return _ANDREANI_WC_CACHE
+
+
+def _parse_ar_street_number(address_str):
+    addr = str(address_str or "").strip()
+    if not addr:
+        return "Sin especificar", "0", ""
+    m = re.match(r"^(.*?)\s+(\d{1,6})(?:\s+(.*))?$", addr)
+    if m:
+        return (m.group(1).strip() or addr)[:100], m.group(2).strip()[:12], (m.group(3) or "").strip()[:40]
+    return addr[:100], "0", ""
+
+
+def _create_andreani_wc_shipment(order, dni_override=""):
+    """Registra el envío de un pedido web en Andreani PyMEs usando ANDREANI_CREDENTIAL_ID."""
+    credential_id = os.environ.get("ANDREANI_CREDENTIAL_ID", "").strip()
+    if not credential_id:
+        return None, "Falta configurar ANDREANI_CREDENTIAL_ID en Railway / .env."
+
+    dni_digits = re.sub(r"\D", "", str(dni_override or order.customer_dni or ""))
+    if len(dni_digits) < 6:
+        return None, "Falta el DNI del destinatario (mínimo 6 dígitos) para crear el envío en Andreani."
+
+    cp_dest = re.sub(r"\D", "", str(order.postal_code or ""))[:4]
+    if len(cp_dest) < 4:
+        return None, "El pedido no tiene un Código Postal válido de 4 dígitos."
+
+    is_sucursal = (order.shipping_option or "").upper() == "ANDREANI_SUCURSAL"
+    full_name = str(order.customer_name or "Cliente").strip()
+    name_parts = full_name.split()
+    first_name = name_parts[0] if name_parts else "Cliente"
+    last_name = " ".join(name_parts[1:]) if len(name_parts) > 1 else first_name
+    street, number, floor = _parse_ar_street_number(order.shipping_address)
+
+    # Resolver perfil de bulto (small vs helmet)
+    v_qty = {it.variant_id: it.quantity for it in order.items if it.variant_id}
+    spec = _resolve_shipping_spec_from_variants(v_qty) if v_qty else dict(SHIPPING_SPEC_HELMET)
+    qty = max(1, int(spec.get("quantity") or 1))
+    unit_price = max(1000, int(round(float(spec.get("valor_declarado") or 10000) / qty)))
+
+    last_err = None
+    for attempt in range(2):
+        try:
+            sess = _get_andreani_wc_session(credential_id, force_refresh=(attempt > 0))
+        except Exception as exc:
+            last_err = f"Error autenticando con Andreani: {exc}"
+            break
+        contratos = sess.get("contratos") or []
+
+        # Elegir contrato según modalidad (Sucursal vs Estándar/Domicilio)
+        chosen_contract = None
+        for c_obj in contratos:
+            if not isinstance(c_obj, dict):
+                continue
+            modo = str(c_obj.get("modoDeEntregaNombre") or "").strip().lower()
+            if is_sucursal and "sucursal" in modo:
+                chosen_contract = c_obj
+                break
+            if not is_sucursal and ("estándar" in modo or "estandar" in modo or "domicilio" in modo):
+                chosen_contract = c_obj
+                break
+        if not chosen_contract and contratos:
+            chosen_contract = contratos[0]
+        if not chosen_contract or not chosen_contract.get("id"):
+            return None, "Tu cuenta de Andreani no devolvió un contrato activo para esta modalidad."
+
+        code_branch_dest = ""
+        if is_sucursal:
+            try:
+                br_req = UrlRequest(
+                    f"{ANDREANI_WC_BASE_URL}/api/v1/Branch?postalCode={cp_dest}",
+                    headers={
+                        "Content-Type": "application/json",
+                        "Accept": "application/json",
+                        "X-Auth-Token": sess["access_token"],
+                        "User-Agent": "WhipStore/1.0 (AndreaniPyme)",
+                    },
+                )
+                with urlopen(br_req, timeout=6) as br_resp:
+                    br_json = _json.loads(br_resp.read().decode("utf-8") or "{}")
+                branches = ((br_json.get("response") or {}) if isinstance(br_json, dict) else {}).get("data") or []
+                if isinstance(branches, list) and branches and isinstance(branches[0], dict):
+                    code_branch_dest = str(
+                        branches[0].get("Codigo") or branches[0].get("codigo") or branches[0].get("code") or ""
+                    ).strip()
+            except Exception as exc:
+                print(f"Aviso buscando sucursal Andreani destino CP {cp_dest}: {exc}")
+
+        origin_obj = {"postal_code": STORE_ORIGIN_CP}
+        if sess.get("branch_origin"):
+            origin_obj["code_branch"] = sess["branch_origin"]
+
+        endpoint_path = (
+            "/api/v1/Corporative/ShippingRegistration"
+            if sess["client_type"] == "corporativo"
+            else "/api/v1/Pyme/ShippingRegistration"
+        )
+        body_dict = {
+            "contract": {"id_contract": chosen_contract["id"]},
+            "price_shipment": float(order.shipping_cost or 0),
+            "origin": origin_obj,
+            "destination": {
+                "street": street,
+                "number": number,
+                "floor": floor,
+                "postal_code": cp_dest,
+                "locality": str(order.city or "").strip()[:80],
+                "code_branch": code_branch_dest,
+            },
+            "recipient": {
+                "name": first_name[:60],
+                "last_name": last_name[:60],
+                "phone_number": re.sub(r"[^\d+]", "", str(order.customer_phone or ""))[:25] or "2954544001",
+                "dni": dni_digits[:15],
+                "email": str(order.customer_email or "").strip()[:100],
+            },
+            "products": [
+                {
+                    "quantity": qty,
+                    "price": unit_price,
+                    "dimensions": {
+                        "width": float(spec.get("width") or 18.0),
+                        "height": float(spec.get("height") or 15.0),
+                        "depth": float(spec.get("depth") or 20.0),
+                        "grams": max(200, int(round(float(spec.get("kilos") or 1.5) * 1000))),
+                    },
+                }
+            ],
+            "force_bigger": False,
+            "email_merchant": os.environ.get("ADMIN_EMAIL", "admin@whip-helmets.com.ar").strip(),
+            "remito": str(order.order_number),
+        }
+
+        req = UrlRequest(
+            f"{ANDREANI_WC_BASE_URL}{endpoint_path}",
+            data=_json.dumps(body_dict).encode("utf-8"),
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "X-Auth-Token": sess["access_token"],
+                "User-Agent": "WhipStore/1.0 (AndreaniPyme)",
+            },
+        )
+        try:
+            with urlopen(req, timeout=12) as resp:
+                payload = _json.loads(resp.read().decode("utf-8") or "{}")
+            resp_data = payload.get("response") if isinstance(payload, dict) else {}
+            if not isinstance(resp_data, dict):
+                resp_data = {}
+            pedido_id = str(
+                resp_data.get("pedidoId")
+                or resp_data.get("numeroAndreani")
+                or resp_data.get("numeroInterno")
+                or ""
+            ).strip()
+            if not pedido_id:
+                return None, f"Andreani no devolvió un ID de envío válido: {str(payload)[:180]}"
+            return {
+                "pedido_id": pedido_id,
+                "numero_interno": str(resp_data.get("numeroInterno") or "").strip(),
+                "panel_url": (
+                    "https://corporativo.andreani.com/historial"
+                    if sess["client_type"] == "corporativo"
+                    else "https://pymes.andreani.com/ver-envios?tab=integraciones"
+                ),
+            }, None
+        except HTTPError as http_err:
+            err_body = ""
+            try:
+                err_body = http_err.read().decode("utf-8", "ignore")
+            except Exception:
+                pass
+            if http_err.code == 401 and attempt == 0:
+                last_err = f"HTTP 401: {err_body[:160]}"
+                continue
+            return None, f"Andreani rechazó el alta ({http_err.code}): {err_body[:200]}"
+        except Exception as exc:
+            last_err = str(exc)
+            break
+
+    return None, f"Error conectando con Andreani: {last_err}"
 
 
 def _fetch_andreani_wc_rates(cp_str, credential_id, spec=None):
@@ -567,6 +750,12 @@ def ensure_schema_updates():
             db.session.execute(text("ALTER TABLE orders ADD COLUMN mp_payment_id VARCHAR(100) DEFAULT ''"))
         if "stock_deducted" not in existing_cols:
             db.session.execute(text("ALTER TABLE orders ADD COLUMN stock_deducted BOOLEAN DEFAULT TRUE"))
+        if "customer_dni" not in existing_cols:
+            db.session.execute(text("ALTER TABLE orders ADD COLUMN customer_dni VARCHAR(30) DEFAULT ''"))
+        if "shipping_option" not in existing_cols:
+            db.session.execute(text("ALTER TABLE orders ADD COLUMN shipping_option VARCHAR(40) DEFAULT ''"))
+        if "andreani_pedido_id" not in existing_cols:
+            db.session.execute(text("ALTER TABLE orders ADD COLUMN andreani_pedido_id VARCHAR(100) DEFAULT ''"))
     if "products" in tables:
         prod_cols = {c["name"] for c in inspector.get_columns("products")}
         if "cash_price" not in prod_cols:
@@ -1190,10 +1379,12 @@ def api_checkout():
             customer_name=data["customer_name"].strip()[:120],
             customer_email=data["customer_email"].strip()[:120],
             customer_phone=data["customer_phone"].strip()[:50],
+            customer_dni=re.sub(r"\D", "", str(data.get("customer_dni") or ""))[:20],
             shipping_address=ship_addr,
             postal_code=ship_cp,
             city=ship_city,
             province=ship_prov,
+            shipping_option=shipping_option,
             payment_method=payment_method,
             payment_status="PENDING",
             shipping_status="UNFULFILLED",
@@ -2441,6 +2632,44 @@ def api_admin_restore_stock(order_id):
 
     db.session.commit()
     return jsonify({"ok": True, "order": order.to_dict()})
+
+
+@app.route("/api/admin/order/<int:order_id>/andreani-create", methods=["POST"])
+def api_admin_order_andreani_create(order_id):
+    unauth = require_admin()
+    if unauth:
+        return unauth
+    order = db.session.get(Order, order_id)
+    if not order:
+        return jsonify({"ok": False, "error": "Pedido no encontrado."}), 404
+    if order.payment_status == "CANCELLED":
+        return jsonify({"ok": False, "error": "No se puede crear envío para un pedido anulado."}), 400
+    if (order.shipping_option or "").upper() == "RETIRO_LOCAL":
+        return jsonify({"ok": False, "error": "Este pedido es Retiro en sucursal, no requiere envío por Andreani."}), 400
+
+    data = request.get_json(silent=True) or {}
+    dni_in = re.sub(r"\D", "", str(data.get("dni") or ""))
+    if dni_in:
+        order.customer_dni = dni_in[:20]
+
+    res_info, err_msg = _create_andreani_wc_shipment(order, dni_override=dni_in)
+    if err_msg:
+        return jsonify({"ok": False, "error": err_msg}), 400
+
+    order.andreani_pedido_id = res_info["pedido_id"][:100]
+    if not order.tracking_code:
+        order.tracking_code = res_info["pedido_id"][:80]
+    if order.shipping_status == "UNFULFILLED":
+        order.shipping_status = "PREPARING"
+    db.session.commit()
+    return jsonify(
+        {
+            "ok": True,
+            "pedido_id": res_info["pedido_id"],
+            "panel_url": res_info["panel_url"],
+            "order": order.to_dict(),
+        }
+    )
 
 
 # ---------------------------------------------------------------------------
