@@ -2076,6 +2076,132 @@ def api_admin_product(product_id):
         return jsonify({"ok": False, "error": f"Error al guardar cambios: {exc}"}), 400
 
 
+@app.route("/api/admin/products/bulk-price", methods=["POST"])
+def api_admin_bulk_price_adjust():
+    unauth = require_admin()
+    if unauth:
+        return unauth
+
+    data = request.get_json(silent=True) or {}
+    cat_key = str(data.get("category") or "").strip().lower()
+    brand_filter = str(data.get("brand") or "").strip()
+    direction = str(data.get("direction") or "increase").strip().lower()
+    pct = abs(_clean_float(data.get("percent"), 0.0))
+    raw_targets = data.get("targets") if isinstance(data.get("targets"), list) else []
+    valid_targets = {"price", "local_list_price", "cash_price"}
+    targets = [t for t in raw_targets if t in valid_targets]
+    round_to = _clean_int(data.get("round_to"), 1)
+    if round_to not in (1, 10, 100, 500, 1000):
+        round_to = 1
+
+    valid_cats = {
+        "cascos",
+        "indumentaria",
+        "indumentaria:competicion",
+        "indumentaria:casual",
+        "antiparras",
+        "outlet",
+        "todas",
+    }
+    if cat_key not in valid_cats:
+        return jsonify({"ok": False, "error": "Seleccioná una categoría válida."}), 400
+    if not targets:
+        return jsonify({"ok": False, "error": "Elegí al menos un tipo de precio a modificar (3 s/interés, Lista o Efectivo)."}), 400
+    if direction not in ("increase", "decrease"):
+        return jsonify({"ok": False, "error": "Dirección de ajuste inválida."}), 400
+    if pct <= 0:
+        return jsonify({"ok": False, "error": "Ingresá un porcentaje mayor a 0 (ej: 5 o 7.5)."}), 400
+    if direction == "decrease" and pct >= 100:
+        return jsonify({"ok": False, "error": "La disminución porcentual debe ser menor al 100%."}), 400
+    if direction == "increase" and pct > 500:
+        return jsonify({"ok": False, "error": "El aumento porcentual máximo por operación es 500%."}), 400
+
+    mult = (1.0 + pct / 100.0) if direction == "increase" else (1.0 - pct / 100.0)
+
+    def _apply_pct(val):
+        raw_val = float(val) * mult
+        if round_to > 1:
+            res = int(raw_val / round_to + 0.5) * round_to
+        else:
+            res = int(raw_val + 0.5)
+        return max(1, res)
+
+    all_products = Product.query.all()
+    matched = []
+    for p in all_products:
+        p_cat = p.category.slug if p.category else "cascos"
+        p_sub = (p.subcategory or "").strip().lower()
+        if cat_key == "todas":
+            pass
+        elif cat_key == "outlet":
+            if not p.is_outlet:
+                continue
+        elif ":" in cat_key:
+            base_c, sub_c = cat_key.split(":", 1)
+            if p_cat != base_c or p_sub != sub_c:
+                continue
+        else:
+            if p_cat != cat_key:
+                continue
+
+        if brand_filter and brand_filter.upper() != "TODAS":
+            if (p.brand or "").strip().lower() != brand_filter.lower():
+                continue
+
+        matched.append(p)
+
+    if not matched:
+        return jsonify({"ok": False, "error": "No hay productos que coincidan con la categoría/marca elegida."}), 400
+
+    updated_count = 0
+    counts_by_target = {"price": 0, "local_list_price": 0, "cash_price": 0}
+
+    try:
+        for p in matched:
+            old_price = int(p.price or 0)
+            old_local = int(p.local_list_price) if (p.local_list_price and p.local_list_price > 0) else None
+            old_cash = int(p.cash_price) if (p.cash_price and p.cash_price > 0) else None
+            changed = False
+
+            # Si solo cambia 3 s/interés y el producto no tenía cash_price explícito,
+            # fijamos el efectivo anterior para no arrastrarlo sin querer.
+            if "price" in targets and "cash_price" not in targets and old_cash is None and old_price > 0:
+                p.cash_price = old_price
+
+            if "price" in targets and old_price > 0:
+                p.price = _apply_pct(old_price)
+                counts_by_target["price"] += 1
+                changed = True
+
+            if "local_list_price" in targets and old_local is not None:
+                p.local_list_price = _apply_pct(old_local)
+                counts_by_target["local_list_price"] += 1
+                changed = True
+
+            if "cash_price" in targets:
+                base_cash = old_cash if old_cash is not None else old_price
+                if base_cash > 0:
+                    p.cash_price = _apply_pct(base_cash)
+                    counts_by_target["cash_price"] += 1
+                    changed = True
+
+            if changed:
+                updated_count += 1
+
+        db.session.commit()
+        return jsonify(
+            {
+                "ok": True,
+                "matched_count": len(matched),
+                "updated_count": updated_count,
+                "counts_by_target": counts_by_target,
+            }
+        )
+    except Exception as exc:
+        db.session.rollback()
+        return jsonify({"ok": False, "error": f"Error al actualizar precios: {exc}"}), 500
+
+
 @app.route("/api/admin/products", methods=["POST"])
 def api_admin_create_product():
     unauth = require_admin()

@@ -979,6 +979,7 @@
 
   function renderStockTab() {
     renderStockFilters();
+    refreshBulkPriceBrandsAndPreview();
     const badgeLow = document.getElementById("posBadgeLowStock");
     if (badgeLow) badgeLow.textContent = state.lowStock.length ? `(${state.lowStock.length})` : "";
 
@@ -1165,6 +1166,197 @@
       await loadState();
     } else {
       toast(data.error || "Error actualizando precios", true);
+    }
+  }
+
+  // ---------------- BULK PRICE ADJUSTMENT (± x.x% POR CATEGORÍA) ----------------
+  function parsePercentInput(raw) {
+    const s = String(raw || "").trim().replace(",", ".").replace(/[^\d.]/g, "");
+    const n = parseFloat(s);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }
+
+  function matchesBulkCategory(p, catKey) {
+    if (catKey === "todas") return true;
+    if (catKey === "outlet") return Boolean(p.is_outlet);
+    if (catKey.includes(":")) {
+      const [baseCat, subCat] = catKey.split(":");
+      return p.category_slug === baseCat && (p.subcategory || "").toLowerCase() === subCat;
+    }
+    return p.category_slug === catKey;
+  }
+
+  function syncBulkCategoryFromStockFilter() {
+    const catSel = document.getElementById("bpCategory");
+    const brandSel = document.getElementById("bpBrand");
+    if (!catSel) return;
+    if (state.stockCategory === "indumentaria" && state.stockSubcat) {
+      catSel.value = `indumentaria:${state.stockSubcat}`;
+    } else if (state.stockCategory) {
+      catSel.value = state.stockCategory;
+    }
+    refreshBulkPriceBrandsAndPreview(state.stockBrand || "TODAS");
+    if (brandSel && state.stockBrand) {
+      brandSel.value = state.stockBrand;
+      updateBulkPricePreview();
+    }
+  }
+
+  function refreshBulkPriceBrandsAndPreview(preferredBrand) {
+    const catSel = document.getElementById("bpCategory");
+    const brandSel = document.getElementById("bpBrand");
+    if (!catSel || !brandSel) return;
+    const prevBrand = preferredBrand || brandSel.value || "TODAS";
+    const catProds = (state.products || []).filter((p) => matchesBulkCategory(p, catSel.value));
+    const brands = Array.from(new Set(catProds.map((p) => p.brand).filter(Boolean))).sort();
+    brandSel.innerHTML =
+      `<option value="TODAS">Todas las marcas (${catProds.length})</option>` +
+      brands.map((b) => `<option value="${esc(b)}">${esc(b)}</option>`).join("");
+    brandSel.value = brands.includes(prevBrand) ? prevBrand : "TODAS";
+    updateBulkPricePreview();
+  }
+
+  function onBulkCategoryChange() {
+    refreshBulkPriceBrandsAndPreview("TODAS");
+  }
+
+  function getSelectedBulkTargets() {
+    const targets = [];
+    if (document.getElementById("bpTargetPrice")?.checked) targets.push("price");
+    if (document.getElementById("bpTargetLocalList")?.checked) targets.push("local_list_price");
+    if (document.getElementById("bpTargetCash")?.checked) targets.push("cash_price");
+    return targets;
+  }
+
+  function calcAdjustedPricePreview(val, direction, pct, roundTo) {
+    const mult = direction === "increase" ? 1 + pct / 100 : 1 - pct / 100;
+    const raw = Number(val) * mult;
+    const res = roundTo > 1 ? Math.round(raw / roundTo) * roundTo : Math.round(raw);
+    return Math.max(1, res);
+  }
+
+  function updateBulkPricePreview() {
+    const box = document.getElementById("bpPreviewBox");
+    if (!box) return;
+    const catSel = document.getElementById("bpCategory");
+    const brandVal = document.getElementById("bpBrand")?.value || "TODAS";
+    const direction = document.getElementById("bpDirection")?.value || "increase";
+    const pct = parsePercentInput(document.getElementById("bpPercent")?.value);
+    const roundTo = parseInt(document.getElementById("bpRoundTo")?.value || "1", 10) || 1;
+    const targets = getSelectedBulkTargets();
+
+    const matched = (state.products || []).filter((p) => {
+      if (!matchesBulkCategory(p, catSel?.value || "cascos")) return false;
+      if (brandVal !== "TODAS" && p.brand !== brandVal) return false;
+      return true;
+    });
+
+    if (!matched.length) {
+      box.innerHTML = `<span style="color:#e63946; font-weight:700;">No hay productos en esta categoría/marca.</span>`;
+      return;
+    }
+    if (!targets.length) {
+      box.innerHTML = `<span style="color:#d97706; font-weight:700;">Tildá al menos un tipo de precio (3 s/interés, Lista o Efectivo).</span>`;
+      return;
+    }
+    if (!pct) {
+      box.innerHTML = `Productos alcanzados: <strong>${matched.length}</strong>. Ingresá un porcentaje (ej: <strong>5</strong> o <strong>7.5</strong>) para previsualizar cómo quedan.`;
+      return;
+    }
+    if (direction === "decrease" && pct >= 100) {
+      box.innerHTML = `<span style="color:#e63946; font-weight:700;">La disminución debe ser menor al 100%.</span>`;
+      return;
+    }
+
+    const sample = matched.find((p) => (targets.includes("local_list_price") ? p.local_list_price > 0 : true)) || matched[0];
+    const signStr = direction === "increase" ? `+${pct}%` : `-${pct}%`;
+    const sampleParts = [];
+    if (targets.includes("price") && sample.price > 0) {
+      sampleParts.push(`3 s/int: ${fmt(sample.price)} → <strong>${fmt(calcAdjustedPricePreview(sample.price, direction, pct, roundTo))}</strong>`);
+    }
+    if (targets.includes("local_list_price")) {
+      if (sample.local_list_price > 0) {
+        sampleParts.push(`Lista: ${fmt(sample.local_list_price)} → <strong>${fmt(calcAdjustedPricePreview(sample.local_list_price, direction, pct, roundTo))}</strong>`);
+      } else {
+        const withLocalCount = matched.filter((x) => x.local_list_price > 0).length;
+        sampleParts.push(`Lista: <em>(${withLocalCount} de ${matched.length} tienen Lista cargada)</em>`);
+      }
+    }
+    if (targets.includes("cash_price")) {
+      const baseCash = sample.cash_price || sample.transfer_price || sample.price;
+      if (baseCash > 0) {
+        sampleParts.push(`Ef/Tr: ${fmt(baseCash)} → <strong>${fmt(calcAdjustedPricePreview(baseCash, direction, pct, roundTo))}</strong>`);
+      }
+    }
+
+    box.innerHTML = `
+      <div><strong>${signStr}</strong> sobre <strong>${matched.length} producto(s)</strong> · Ejemplo en <em>${esc(sample.name)}</em>: ${sampleParts.join(" · ")}</div>
+    `;
+  }
+
+  async function applyBulkPriceAdjust() {
+    const catSel = document.getElementById("bpCategory");
+    const catLabel = catSel?.options[catSel.selectedIndex]?.text || "";
+    const brandVal = document.getElementById("bpBrand")?.value || "TODAS";
+    const direction = document.getElementById("bpDirection")?.value || "increase";
+    const pct = parsePercentInput(document.getElementById("bpPercent")?.value);
+    const roundTo = parseInt(document.getElementById("bpRoundTo")?.value || "1", 10) || 1;
+    const targets = getSelectedBulkTargets();
+
+    if (!targets.length) return toast("Elegí al menos un precio a modificar", true);
+    if (!pct) return toast("Ingresá un porcentaje válido (ej: 5 o 7.5)", true);
+    if (direction === "decrease" && pct >= 100) return toast("La disminución debe ser menor al 100%", true);
+
+    const targetNames = [];
+    if (targets.includes("price")) targetNames.push("Precio 3 s/interés");
+    if (targets.includes("local_list_price")) targetNames.push("Precio Lista (Local)");
+    if (targets.includes("cash_price")) targetNames.push("Precio Efectivo / Transf.");
+
+    const actionVerb = direction === "increase" ? `AUMENTAR +${pct}%` : `DISMINUIR -${pct}%`;
+    const brandLabel = brandVal === "TODAS" ? "Todas las marcas" : `Marca: ${brandVal}`;
+    const ok = confirm(
+      `¿Confirmás ${actionVerb}?\n\n` +
+      `• Categoría: ${catLabel}\n` +
+      `• Filtro: ${brandLabel}\n` +
+      `• Precios afectados: ${targetNames.join(", ")}\n\n` +
+      `Se actualizarán todos los productos que coincidan en la base de datos.`
+    );
+    if (!ok) return;
+
+    const btn = document.getElementById("bpApplyBtn");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Aplicando...";
+    }
+
+    try {
+      const res = await fetch("/api/admin/products/bulk-price", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          category: catSel.value,
+          brand: brandVal,
+          direction,
+          percent: pct,
+          targets,
+          round_to: roundTo,
+        }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        toast(`✅ Ajuste (${direction === "increase" ? "+" : "-"}${pct}%) aplicado en ${data.updated_count} producto(s)`);
+        document.getElementById("bpPercent").value = "";
+        await loadState();
+      } else {
+        toast(data.error || "No se pudo aplicar el ajuste", true);
+      }
+    } catch {
+      toast("Error de conexión al actualizar precios", true);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "⚡ Aplicar ajuste";
+      }
     }
   }
 
@@ -2168,6 +2360,7 @@
       document.querySelectorAll("#stockCategoryCards .pos-cat-card").forEach((b) => b.classList.remove("active"));
       if (btn) btn.classList.add("active");
       document.querySelectorAll("#stockSubcatPills .pill-btn").forEach((b) => b.classList.toggle("active", b.dataset.sub === ""));
+      syncBulkCategoryFromStockFilter();
       renderStockTab();
     },
     setStockSubcat(sub, btn) {
@@ -2176,11 +2369,13 @@
       state.stockPage = 1;
       document.querySelectorAll("#stockSubcatPills .pill-btn").forEach((b) => b.classList.remove("active"));
       if (btn) btn.classList.add("active");
+      syncBulkCategoryFromStockFilter();
       renderStockTab();
     },
     setStockBrand(b) {
       state.stockBrand = b;
       state.stockPage = 1;
+      syncBulkCategoryFromStockFilter();
       renderStockTab();
     },
     onStockSearch() {
@@ -2194,6 +2389,9 @@
     quickRestock: setVariantStock,
     setVariantStock,
     savePrice,
+    onBulkCategoryChange,
+    updateBulkPricePreview,
+    applyBulkPriceAdjust,
     toggleActive,
     toggleOutlet,
     deleteProduct,
