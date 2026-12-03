@@ -1870,6 +1870,7 @@
         <td style="text-align:right; white-space:nowrap;">
           <button type="button" class="btn btn-outline" style="height:30px; padding:0 10px; font-size:11.5px;" onclick="window.WhipPOS.reprintOrder(${o.id})">🧾 Ticket</button>
           ${o.payment_status !== "CANCELLED" ? `<button type="button" class="btn btn-outline" style="height:30px; padding:0 10px; font-size:11.5px; border-color:#e63946; color:#e63946;" onclick="window.WhipPOS.cancelOrder(${o.id})">Anular</button>` : `<span style="font-size:11.5px; font-weight:700; color:#e63946; margin-left:6px;">Anulado</span>`}
+          <button type="button" class="btn btn-outline" title="Eliminar venta definitivamente" style="height:30px; padding:0 9px; font-size:11.5px; border-color:#991b1b; color:#991b1b; margin-left:4px;" onclick="window.WhipPOS.deleteOrder(${o.id}, ${o.order_number})">🗑️</button>
         </td>
       </tr>`;
     };
@@ -2038,6 +2039,22 @@
       await loadState();
     } else {
       toast(data.error || "Error al anular", true);
+    }
+  }
+
+  async function deleteOrder(orderId, orderNumber) {
+    const o = state.recentSales.find((x) => x.id === orderId);
+    const note = o && o.payment_status !== "CANCELLED"
+      ? "\n\nSi la venta no estaba anulada, se devolverá el stock automáticamente."
+      : "";
+    if (!confirm(`¿Eliminar definitivamente el pedido #${orderNumber || orderId}? Esta acción no se puede deshacer.${note}`)) return;
+    const res = await fetch(`/api/admin/order/${orderId}`, { method: "DELETE" });
+    const data = await res.json();
+    if (data.ok) {
+      toast(`🗑️ Pedido #${data.order_number || orderId} eliminado`);
+      await loadState();
+    } else {
+      toast(data.error || "Error al eliminar la venta", true);
     }
   }
 
@@ -2211,6 +2228,7 @@
     saveTracking,
     createAndreaniShipment,
     cancelOrder,
+    deleteOrder,
     async logout() {
       await fetch("/api/admin/logout", { method: "POST" });
       window.location.reload();

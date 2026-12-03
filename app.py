@@ -2615,6 +2615,28 @@ def api_admin_update_order(order_id):
     return jsonify({"ok": True, "order": order.to_dict()})
 
 
+@app.route("/api/admin/order/<int:order_id>", methods=["DELETE"])
+def api_admin_delete_order(order_id):
+    unauth = require_admin()
+    if unauth:
+        return unauth
+    order = Order.query.filter_by(id=order_id).with_for_update().first()
+    if not order:
+        return jsonify({"ok": False, "error": "Pedido no encontrado"}), 404
+
+    order_num = order.order_number
+    if order.payment_status != "CANCELLED":
+        _restore_order_stock_if_needed(order, "Eliminación Pedido")
+        _revert_order_cash_movements(order)
+
+    db.session.flush()
+    StockMovement.query.filter_by(order_id=order.id).update({"order_id": None}, synchronize_session=False)
+    CashMovement.query.filter_by(order_id=order.id).update({"order_id": None}, synchronize_session=False)
+    db.session.delete(order)
+    db.session.commit()
+    return jsonify({"ok": True, "deleted_id": order_id, "order_number": order_num})
+
+
 @app.route("/api/admin/order/<int:order_id>/restore-stock", methods=["POST"])
 def api_admin_restore_stock(order_id):
     unauth = require_admin()
