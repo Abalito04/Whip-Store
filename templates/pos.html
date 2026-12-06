@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}?v=30">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/pos.css') }}?v=7">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/pos.css') }}?v=8">
   <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
 </head>
 <body>
@@ -127,10 +127,21 @@
           </div>
 
           <div class="pos-grid" id="posCatalogGrid"></div>
+
+          <!-- BARRA FLOTANTE MOBILE/TABLET PARA SALTAR AL TICKET -->
+          <div class="pos-mobile-ticket-bar" id="posMobileTicketBar">
+            <div>
+              <div style="font-size:11px; color:#9ca3af; font-weight:700;" id="posMobileCartCount">0 ítems en el ticket</div>
+              <strong style="font-size:15px; color:#ffffff;" id="posMobileCartTotal">$ 0</strong>
+            </div>
+            <button type="button" class="btn btn-cta" style="height:36px; padding:0 14px; font-size:12.5px;" onclick="document.getElementById('posTicketAside')?.scrollIntoView({behavior:'smooth', block:'start'})">
+              🧾 Ir al Ticket ↓
+            </button>
+          </div>
         </div>
 
         <!-- DERECHA: TICKET ACTUAL -->
-        <aside class="pos-ticket">
+        <aside class="pos-ticket" id="posTicketAside">
           <div class="pos-ticket-head">
             <div>
               <strong style="font-size:15px; color:#ffffff;">Ticket de Venta</strong>
@@ -478,7 +489,7 @@
     <section id="pos-tab-movimientos" class="pos-tab-panel" style="display:none;">
       <div class="card-panel" style="padding:18px; margin-bottom:18px;">
         <h3 style="margin:0 0 12px; font-size:15px; color:#111;">📦 Registrar Ingreso o Ajuste de Stock</h3>
-        <form id="stockMovementForm" style="display:grid; grid-template-columns:2fr 140px 110px 1.4fr 140px; gap:10px; align-items:end;">
+        <form id="stockMovementForm" class="stock-mov-form">
           <div class="field">
             <label>Producto y Variante</label>
             <select id="smVariantSelect" required></select>
@@ -811,6 +822,6 @@
   <div id="posToast" class="pos-toast"></div>
 {% endif %}
 
-<script src="{{ url_for('static', filename='js/pos.js') }}?v=32"></script>
+<script src="{{ url_for('static', filename='js/pos.js') }}?v=33"></script>
 </body>
 </html>

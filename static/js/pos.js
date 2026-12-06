@@ -419,6 +419,11 @@
     document.getElementById("posSubtotal").textContent = fmt(subtotal);
     document.getElementById("posDiscount").textContent = "-" + fmt(discount);
     document.getElementById("posTotal").textContent = fmt(total);
+
+    const mobCount = document.getElementById("posMobileCartCount");
+    const mobTotal = document.getElementById("posMobileCartTotal");
+    if (mobCount) mobCount.textContent = `${totalUnits} ${totalUnits === 1 ? "ítem" : "ítems"} en el ticket`;
+    if (mobTotal) mobTotal.textContent = fmt(total);
   }
 
   function changeQty(variantId, delta) {
