@@ -5,6 +5,7 @@ import io
 import os
 import re
 import time
+import unicodedata
 import uuid
 from datetime import datetime, timedelta
 from urllib.error import HTTPError
@@ -1001,6 +1002,86 @@ def categoria(slug):
         selected_brand=brand_filter,
         selected_size=size_filter,
         sort_by=sort_by,
+        is_search=False,
+        search_query="",
+    )
+
+
+def _norm_search_text(val):
+    raw = str(val or "").strip().lower()
+    if not raw:
+        return ""
+    return "".join(ch for ch in unicodedata.normalize("NFD", raw) if unicodedata.category(ch) != "Mn")
+
+
+def _product_matches_query(p, q_norm):
+    if not q_norm:
+        return True
+    tokens = [t for t in q_norm.split() if t]
+    if not tokens:
+        return True
+    cat_slug = p.category.slug if p.category else ""
+    cat_name = p.category.name if p.category else ""
+    var_text = " ".join(f"{v.sku or ''} {v.color or ''} {v.size or ''}" for v in p.variants)
+    outlet_kw = "outlet usado usados" if p.is_outlet else ""
+    gafas_kw = "gafas gafa antiparras antiparra lentes" if cat_slug == "antiparras" else ""
+    casco_kw = "casco cascos helmet" if cat_slug == "cascos" else ""
+    indum_kw = "indumentaria ropa remera buzo campera gorra jersey pantalon guantes" if cat_slug == "indumentaria" else ""
+    haystack = _norm_search_text(
+        f"{p.name} {p.brand} {cat_name} {cat_slug} {p.subcategory or ''} {var_text} {outlet_kw} {gafas_kw} {casco_kw} {indum_kw}"
+    )
+    return all(tok in haystack for tok in tokens)
+
+
+@app.route("/buscar")
+def buscar():
+    q_raw = (request.args.get("q") or "").strip()[:120]
+    q_norm = _norm_search_text(q_raw)
+
+    all_active = [p for p in Product.query.filter_by(is_active=True).all() if p.total_stock > 0]
+    base_products = [p for p in all_active if _product_matches_query(p, q_norm)] if q_norm else all_active
+
+    brands = sorted(list({p.brand for p in base_products}))
+    sizes = sorted(
+        list({v.size for p in base_products for v in p.variants if v.stock > 0}),
+        key=lambda s: ["XS", "S", "M", "L", "XL", "XXL", "Único"].index(s)
+        if s in ["XS", "S", "M", "L", "XL", "XXL", "Único"]
+        else 99,
+    )
+
+    brand_filter = request.args.get("marca", "")
+    size_filter = request.args.get("talle", "")
+    sort_by = request.args.get("orden", "featured")
+
+    filtered = []
+    for p in base_products:
+        if brand_filter and p.brand != brand_filter:
+            continue
+        if size_filter and not any(v.size == size_filter and v.stock > 0 for v in p.variants):
+            continue
+        filtered.append(p)
+
+    if sort_by == "price-asc":
+        filtered.sort(key=lambda p: p.price)
+    elif sort_by == "price-desc":
+        filtered.sort(key=lambda p: p.price, reverse=True)
+    else:
+        filtered.sort(key=lambda p: (1 if p.is_outlet else 0, 0 if p.is_featured else 1, p.id))
+
+    title = f'Resultados para "{q_raw}"' if q_raw else "Todo el catálogo"
+    return render_template(
+        "categoria.html",
+        slug="todos",
+        title=title,
+        subtitle="",
+        products=filtered,
+        brands=brands,
+        sizes=sizes,
+        selected_brand=brand_filter,
+        selected_size=size_filter,
+        sort_by=sort_by,
+        is_search=True,
+        search_query=q_raw,
     )
 
 
@@ -1071,16 +1152,13 @@ def pos_panel():
 
 @app.route("/api/search")
 def api_search():
-    q = (request.args.get("q") or "").strip().lower()
+    q = _norm_search_text(request.args.get("q") or "")
     if not q:
-        return jsonify([])
+        return jsonify({"items": [], "total": 0})
     products = [p for p in Product.query.filter_by(is_active=True).all() if p.total_stock > 0]
-    matches = [
-        p.to_dict()
-        for p in products
-        if q in p.name.lower() or q in p.brand.lower() or q in (p.category.slug if p.category else "")
-    ][:6]
-    return jsonify(matches)
+    matched = [p for p in products if _product_matches_query(p, q)]
+    matched.sort(key=lambda p: (1 if p.is_outlet else 0, 0 if p.is_featured else 1, p.id))
+    return jsonify({"items": [p.to_dict() for p in matched[:6]], "total": len(matched)})
 
 
 @app.route("/api/products")

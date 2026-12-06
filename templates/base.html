@@ -20,7 +20,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}?v=34">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}?v=35">
 </head>
 <body>
   <!-- TOP ANNOUNCEMENT BAR -->
@@ -45,11 +45,11 @@
       </a>
 
       <!-- Desktop Live Search -->
-      <div class="search-wrap">
-        <input type="text" id="desktopSearchInput" class="search-input" placeholder="¿Qué casco o accesorio estás buscando?" autocomplete="off">
-        <span class="search-icon">🔍</span>
+      <form class="search-wrap" action="/buscar" method="GET" role="search">
+        <input type="text" name="q" id="desktopSearchInput" class="search-input" value="{{ search_query|default('') }}" placeholder="¿Qué casco o accesorio estás buscando?" autocomplete="off">
+        <button type="submit" class="search-icon" aria-label="Buscar">🔍</button>
         <div id="desktopSearchDropdown" class="search-dropdown"></div>
-      </div>
+      </form>
 
       <div class="header-actions">
         <button type="button" class="mobile-search-btn" id="mobileSearchBtn" aria-label="Buscar">🔍</button>
@@ -69,10 +69,13 @@
     <!-- Mobile Live Search Bar (toggleable) -->
     <div class="mobile-search-bar" id="mobileSearchBar">
       <div class="container">
-        <div class="mobile-search-inner">
-          <input type="text" id="mobileSearchInput" class="search-input" placeholder="¿Qué casco o accesorio buscás?" autocomplete="off">
+        <form class="mobile-search-inner" action="/buscar" method="GET" role="search">
+          <div style="position:relative; flex:1;">
+            <input type="text" name="q" id="mobileSearchInput" class="search-input" value="{{ search_query|default('') }}" placeholder="¿Qué casco o accesorio buscás?" autocomplete="off">
+            <button type="submit" class="search-icon" aria-label="Buscar">🔍</button>
+          </div>
           <button type="button" id="mobileSearchClose" class="mobile-search-close" aria-label="Cerrar búsqueda">✕</button>
-        </div>
+        </form>
         <div id="mobileSearchDropdown" class="search-dropdown mobile-dropdown"></div>
       </div>
     </div>
@@ -203,7 +206,7 @@
     💬 <span>Consultanos por WhatsApp</span>
   </a>
 
-  <script src="{{ url_for('static', filename='js/store.js') }}?v=12"></script>
+  <script src="{{ url_for('static', filename='js/store.js') }}?v=13"></script>
   {% block scripts %}{% endblock %}
 </body>
 </html>

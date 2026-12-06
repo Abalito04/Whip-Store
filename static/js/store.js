@@ -234,6 +234,17 @@
     const dropdown = document.getElementById(dropdownId);
     if (!input || !dropdown) return;
 
+    const form = input.closest("form");
+    form?.addEventListener("submit", (e) => {
+      const q = input.value.trim();
+      if (!q) {
+        e.preventDefault();
+        input.focus();
+      } else {
+        dropdown.classList.remove("open");
+      }
+    });
+
     let timer = null;
     input.addEventListener("input", () => {
       clearTimeout(timer);
@@ -246,7 +257,9 @@
       timer = setTimeout(async () => {
         try {
           const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
-          const items = await res.json();
+          const payload = await res.json();
+          const items = Array.isArray(payload) ? payload : payload.items || [];
+          const total = Array.isArray(payload) ? items.length : Number(payload.total || items.length);
           const esc = (s) =>
             String(s ?? "")
               .replace(/&/g, "&amp;")
@@ -255,9 +268,9 @@
               .replace(/"/g, "&quot;")
               .replace(/'/g, "&#39;");
           if (!items.length) {
-            dropdown.innerHTML = `<div style="padding:14px; font-size:13px; color:#b8b0a0; text-align:center;">Sin resultados para "${esc(q)}"</div>`;
+            dropdown.innerHTML = `<div style="padding:14px; font-size:13px; color:#6b7280; text-align:center;">Sin resultados para "${esc(q)}"</div>`;
           } else {
-            dropdown.innerHTML = items
+            const rowsHtml = items
               .map(
                 (p) => `
               <a class="search-item" href="/producto/${encodeURIComponent(p.slug)}">
@@ -271,6 +284,8 @@
             `
               )
               .join("");
+            const seeAllHtml = `<a class="search-see-all" href="/buscar?q=${encodeURIComponent(q)}">Ver todos los resultados (${total}) →</a>`;
+            dropdown.innerHTML = rowsHtml + seeAllHtml;
           }
           dropdown.classList.add("open");
         } catch {

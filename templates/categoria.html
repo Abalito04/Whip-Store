@@ -27,6 +27,9 @@
 
   <!-- Filtros en una sola línea (desktop y mobile) -->
   <form method="GET" class="cat-filters-bar">
+    {% if is_search and search_query %}
+      <input type="hidden" name="q" value="{{ search_query }}">
+    {% endif %}
     <select name="marca" onchange="this.form.submit()" aria-label="Filtrar por marca">
       <option value="">Marca: Todas</option>
       {% for b in brands %}
@@ -50,9 +53,19 @@
 
   {% if products|length == 0 %}
     <div style="text-align:center; padding:56px 20px; background:#f8f9fa; border:1px solid #e5e7eb; border-radius:16px;">
-      <h2 style="margin:0 0 8px; font-size:18px; color:#111;">No encontramos productos con esos filtros</h2>
-      <p style="margin:0 0 20px; font-size:13.5px; color:#6b7280;">Probá limpiar los filtros o ver todos los cascos disponibles.</p>
-      <a href="/categoria/{{ slug }}" class="btn btn-dark">Limpiar filtros</a>
+      {% if is_search and not selected_brand and not selected_size %}
+        <h2 style="margin:0 0 8px; font-size:18px; color:#111;">No encontramos productos para "{{ search_query }}"</h2>
+        <p style="margin:0 0 20px; font-size:13.5px; color:#6b7280;">Probá con otra palabra clave, marca o explorá todas las categorías.</p>
+        <a href="/" class="btn btn-dark">Explorar catálogo</a>
+      {% elif is_search %}
+        <h2 style="margin:0 0 8px; font-size:18px; color:#111;">No encontramos productos con esos filtros</h2>
+        <p style="margin:0 0 20px; font-size:13.5px; color:#6b7280;">Probá limpiar los filtros para ver todos los resultados de "{{ search_query }}".</p>
+        <a href="/buscar?q={{ search_query|urlencode }}" class="btn btn-dark">Limpiar filtros</a>
+      {% else %}
+        <h2 style="margin:0 0 8px; font-size:18px; color:#111;">No encontramos productos con esos filtros</h2>
+        <p style="margin:0 0 20px; font-size:13.5px; color:#6b7280;">Probá limpiar los filtros o ver todos los productos disponibles.</p>
+        <a href="/categoria/{{ slug }}" class="btn btn-dark">Limpiar filtros</a>
+      {% endif %}
     </div>
   {% else %}
     <div class="product-grid" id="catCatalogGrid">

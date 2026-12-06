@@ -156,11 +156,37 @@ button, input, select {
 
 .search-icon {
   position: absolute;
-  right: 12px;
+  right: 8px;
   top: 50%;
   transform: translateY(-50%);
-  color: #9ca3af;
-  pointer-events: none;
+  color: #6b7280;
+  background: none;
+  border: none;
+  padding: 5px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  transition: background 0.15s, color 0.15s;
+}
+.search-icon:hover {
+  background: #e5e7eb;
+  color: var(--ink);
+}
+
+.search-see-all {
+  display: block;
+  padding: 11px 14px;
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--ink);
+  background: #f8f9fa;
+  border-top: 1px solid var(--border);
+  transition: background 0.15s;
+}
+.search-see-all:hover {
+  background: #eef2f6;
 }
 
 .search-dropdown {
