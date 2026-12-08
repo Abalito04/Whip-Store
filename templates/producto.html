@@ -88,6 +88,14 @@
         </p>
       </div>
 
+      <!-- SELECTOR DE COLOR (solo visible si el producto tiene 2+ colores) -->
+      <div class="variant-section" id="pdpColorSection" style="display:none; margin-bottom:14px;">
+        <div class="variant-header">
+          <span>Color: <strong id="pdpSelectedColorLabel">—</strong></span>
+        </div>
+        <div class="size-grid" id="pdpColorGrid"></div>
+      </div>
+
       <!-- SELECTOR DE TALLES -->
       <div class="variant-section">
         <div class="variant-header">
@@ -231,7 +239,12 @@
 <script>
   (function () {
     const product = {{ product_dict | tojson }};
+    const allColors = Array.isArray(product.colors) && product.colors.length
+      ? product.colors
+      : Array.from(new Set((product.variants || []).map((v) => (v.color || "").trim()).filter(Boolean)));
+    const isMultiColor = allColors.length > 1;
     let selectedVariant = product.variants.find((v) => v.stock > 0) || product.variants[0];
+    let selectedColor = selectedVariant ? selectedVariant.color : (allColors[0] || "");
 
     // Galería de miniaturas + Mini Galería Lightbox al clickear la imagen
     const mainImg = document.getElementById("pdpMainImg");
@@ -273,7 +286,21 @@
       if (e.key === "ArrowRight") syncMainImage(currentImgIdx + 1);
     });
 
+    function showImageByUrl(url) {
+      if (!url) return;
+      const idx = allImgs.indexOf(url);
+      if (idx >= 0) {
+        syncMainImage(idx);
+      } else {
+        mainImg.src = url;
+        if (galleryModalImg) galleryModalImg.src = url;
+      }
+    }
+
     function renderVariantState() {
+      const colorSection = document.getElementById("pdpColorSection");
+      const colorGrid = document.getElementById("pdpColorGrid");
+      const colorLbl = document.getElementById("pdpSelectedColorLabel");
       const sizeGrid = document.getElementById("pdpSizeGrid");
       const skuEl = document.getElementById("pdpSku");
       const labelEl = document.getElementById("pdpSelectedLabel");
@@ -283,7 +310,45 @@
       const errEl = document.getElementById("pdpError");
       errEl.style.display = "none";
 
-      sizeGrid.innerHTML = product.variants
+      if (isMultiColor && colorSection && colorGrid) {
+        colorSection.style.display = "block";
+        if (colorLbl) colorLbl.textContent = selectedColor || "—";
+        colorGrid.innerHTML = allColors
+          .map((c) => {
+            const active = c === selectedColor ? "active" : "";
+            const colStock = (product.variants || []).filter((v) => v.color === c).reduce((s, v) => s + v.stock, 0);
+            const out = colStock === 0 ? "out" : "";
+            const thumbUrl = product.color_images && product.color_images[c] ? product.color_images[c] : "";
+            const escC = String(c).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+            const thumbHtml = thumbUrl
+              ? `<img src="${thumbUrl.replace(/"/g, "&quot;")}" alt="" style="width:20px; height:20px; object-fit:contain; border-radius:4px; background:#fff; border:1px solid #e5e7eb;">`
+              : "";
+            return `<button type="button" class="size-btn color-opt-btn ${active} ${out}" data-color="${escC}" style="width:auto; min-width:74px; padding:0 12px; display:inline-flex; align-items:center; justify-content:center; gap:6px;">${thumbHtml}<span>${escC}</span></button>`;
+          })
+          .join("");
+
+        colorGrid.querySelectorAll(".color-opt-btn").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const nextCol = btn.dataset.color;
+            if (!nextCol) return;
+            selectedColor = nextCol;
+            const colVars = product.variants.filter((v) => v.color === selectedColor);
+            const sameSize = selectedVariant ? colVars.find((v) => v.size === selectedVariant.size && v.stock > 0) : null;
+            selectedVariant = sameSize || colVars.find((v) => v.stock > 0) || colVars[0] || selectedVariant;
+            const colImg = product.color_images && product.color_images[selectedColor];
+            if (colImg) showImageByUrl(colImg);
+            renderVariantState();
+          });
+        });
+      } else if (colorSection) {
+        colorSection.style.display = "none";
+      }
+
+      const variantsForSizeGrid = isMultiColor
+        ? product.variants.filter((v) => v.color === selectedColor)
+        : product.variants;
+
+      sizeGrid.innerHTML = variantsForSizeGrid
         .map((v) => {
           const active = selectedVariant && v.id === selectedVariant.id ? "active" : "";
           const out = v.stock === 0 ? "out" : "";
@@ -300,7 +365,7 @@
 
       if (!selectedVariant) return;
       skuEl.textContent = "SKU: " + selectedVariant.sku;
-      labelEl.textContent = `${selectedVariant.size} (${selectedVariant.color})`;
+      labelEl.textContent = isMultiColor ? selectedVariant.size : `${selectedVariant.size} (${selectedVariant.color})`;
 
       if (selectedVariant.stock === 0) {
         stockEl.innerHTML = `<span class="stock-pill stock-out">✕ Sin stock en este talle</span>`;
@@ -327,6 +392,10 @@
 
     function addSelectedVariant(goToCheckout) {
       if (!selectedVariant) return;
+      const chosenImg =
+        (product.color_images && product.color_images[selectedVariant.color]) ||
+        product.images[0] ||
+        "/static/images/cat-cascos.jpg";
       const res = window.WhipStore.addToCart({
         product_id: product.id,
         variant_id: selectedVariant.id,
@@ -336,7 +405,7 @@
         color: selectedVariant.color,
         price: product.price,
         cash_price: product.transfer_price,
-        image: product.images[0] || "/static/images/cat-cascos.jpg",
+        image: chosenImg,
         max_stock: selectedVariant.stock,
         quantity: 1,
       }, !goToCheckout);
@@ -396,6 +465,9 @@
       }
     });
 
+    if (isMultiColor && selectedColor && product.color_images && product.color_images[selectedColor]) {
+      showImageByUrl(product.color_images[selectedColor]);
+    }
     renderVariantState();
   })();
 </script>

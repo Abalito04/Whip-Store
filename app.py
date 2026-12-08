@@ -767,6 +767,8 @@ def ensure_schema_updates():
             db.session.execute(text("ALTER TABLE products ADD COLUMN is_outlet BOOLEAN DEFAULT FALSE"))
         if "subcategory" not in prod_cols:
             db.session.execute(text("ALTER TABLE products ADD COLUMN subcategory VARCHAR(40) DEFAULT ''"))
+        if "color_images_json" not in prod_cols:
+            db.session.execute(text("ALTER TABLE products ADD COLUMN color_images_json JSON"))
     if "categories" in tables:
         db.session.execute(text("UPDATE categories SET name = 'Gafas / Antiparras' WHERE slug = 'antiparras'"))
         db.session.execute(
@@ -1993,6 +1995,37 @@ def _sanitize_image_urls(raw_list):
     return cleaned
 
 
+def _sanitize_color_images(raw_map):
+    """Mapea nombre de color -> URL de foto válida."""
+    if not isinstance(raw_map, dict):
+        return {}
+    out = {}
+    for k, val in raw_map.items():
+        c_name = str(k or "").strip()[:60]
+        if not c_name:
+            continue
+        valid = _sanitize_image_urls([val])
+        if valid:
+            out[c_name] = valid[0]
+    return out
+
+
+def _ensure_unique_variant_sku(candidate, used_set, exclude_variant_id=None):
+    base = re.sub(r"[^A-Za-z0-9._/-]+", "-", str(candidate or "").strip().upper()).strip("-")[:70] or "SKU"
+    sku = base
+    n = 2
+    while True:
+        if sku not in used_set:
+            q = ProductVariant.query.filter_by(sku=sku)
+            if exclude_variant_id:
+                q = q.filter(ProductVariant.id != exclude_variant_id)
+            if not q.first():
+                used_set.add(sku)
+                return sku
+        sku = f"{base[:64]}-{n}"
+        n += 1
+
+
 @app.route("/api/admin/upload-image", methods=["POST"])
 def api_admin_upload_image():
     unauth = require_admin()
@@ -2095,24 +2128,30 @@ def api_admin_product(product_id):
             product.subcategory = str(data["subcategory"] or "").strip().lower()
         if "images" in data and isinstance(data["images"], list):
             product.images_json = _sanitize_image_urls(data["images"])
+        if "color_images" in data and isinstance(data["color_images"], dict):
+            product.color_images_json = _sanitize_color_images(data["color_images"])
 
         if "variants" in data and isinstance(data["variants"], list):
             existing_map = {v.id: v for v in product.variants}
             kept_ids = set()
+            used_skus = set()
 
             for idx, vdata in enumerate(data["variants"]):
                 size = str(vdata.get("size") or "").strip()
                 if not size:
                     continue
-                color = str(vdata.get("color") or "Único").strip()
-                sku = str(vdata.get("sku") or "").strip()
-                if not sku:
-                    sku = f"{product.brand[:3].upper()}-{product.id}-{size}-{int(time.time()) % 1000}{idx}"
-                new_stock = max(0, int(vdata.get("stock") or 0))
+                color = str(vdata.get("color") or "Único").strip() or "Único"
+                raw_sku = str(vdata.get("sku") or "").strip()
+                col_tag = re.sub(r"[^A-Za-z0-9]+", "", color[:3].upper()) or "COL"
+                if not raw_sku:
+                    raw_sku = f"{product.brand[:3].upper()}-{product.id}-{col_tag}-{size}"
                 vid = vdata.get("id")
+                vid_int = int(vid) if (vid and str(vid).isdigit() and int(vid) in existing_map) else None
+                sku = _ensure_unique_variant_sku(raw_sku, used_skus, exclude_variant_id=vid_int)
+                new_stock = max(0, int(vdata.get("stock") or 0))
 
-                if vid and int(vid) in existing_map:
-                    v = existing_map[int(vid)]
+                if vid_int:
+                    v = existing_map[vid_int]
                     kept_ids.add(v.id)
                     old_stock = v.stock
                     v.size = size
@@ -2306,6 +2345,7 @@ def api_admin_create_product():
     cleaned_imgs = _sanitize_image_urls(raw_imgs)
     if not cleaned_imgs:
         cleaned_imgs = ["/static/images/cat-cascos.jpg"]
+    cleaned_color_imgs = _sanitize_color_images(data.get("color_images"))
     stock_s = max(0, int(data.get("stock_s") or 0))
     stock_m = max(0, int(data.get("stock_m") or 0))
     stock_l = max(0, int(data.get("stock_l") or 0))
@@ -2331,6 +2371,7 @@ def api_admin_create_product():
         subcategory=str(data.get("subcategory") or "").strip().lower(),
         description=description,
         images_json=cleaned_imgs,
+        color_images_json=cleaned_color_imgs,
         specs_json={
             "Homologación": "ECE 22.06 / DOT",
             "Peso aproximado": "1.350 g",
@@ -2342,18 +2383,43 @@ def api_admin_create_product():
     db.session.add(prod)
     db.session.flush()
 
-    for size, st in [("S", stock_s), ("M", stock_m), ("L", stock_l), ("XL", stock_xl)]:
-        v = ProductVariant(
-            product_id=prod.id,
-            size=size,
-            color=color,
-            sku=f"{sku_prefix}-{size}",
-            stock=st,
-        )
-        db.session.add(v)
-        db.session.flush()
-        if st > 0:
-            record_stock_movement(v, st, "INGRESO", reason="Stock inicial al crear producto")
+    used_skus = set()
+    raw_variants = data.get("variants") if isinstance(data.get("variants"), list) else []
+    valid_in_variants = [v for v in raw_variants if isinstance(v, dict) and str(v.get("size") or "").strip()]
+
+    if valid_in_variants:
+        for vdata in valid_in_variants:
+            v_size = str(vdata.get("size") or "").strip()[:20]
+            v_color = str(vdata.get("color") or color or "Único").strip()[:60] or "Único"
+            v_stock = max(0, int(vdata.get("stock") or 0))
+            col_tag = re.sub(r"[^A-Za-z0-9]+", "", v_color[:3].upper()) or "COL"
+            raw_sku = str(vdata.get("sku") or "").strip() or f"{sku_prefix}-{col_tag}-{v_size}"
+            final_sku = _ensure_unique_variant_sku(raw_sku, used_skus)
+            v = ProductVariant(
+                product_id=prod.id,
+                size=v_size,
+                color=v_color,
+                sku=final_sku,
+                stock=v_stock,
+            )
+            db.session.add(v)
+            db.session.flush()
+            if v_stock > 0:
+                record_stock_movement(v, v_stock, "INGRESO", reason="Stock inicial al crear producto")
+    else:
+        for size, st in [("S", stock_s), ("M", stock_m), ("L", stock_l), ("XL", stock_xl)]:
+            final_sku = _ensure_unique_variant_sku(f"{sku_prefix}-{size}", used_skus)
+            v = ProductVariant(
+                product_id=prod.id,
+                size=size,
+                color=color,
+                sku=final_sku,
+                stock=st,
+            )
+            db.session.add(v)
+            db.session.flush()
+            if st > 0:
+                record_stock_movement(v, st, "INGRESO", reason="Stock inicial al crear producto")
     db.session.commit()
     return jsonify({"ok": True, "product": prod.to_dict()})
 

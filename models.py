@@ -46,6 +46,7 @@ class Product(db.Model):
 
     # JSON / comma-separated lists stored cleanly
     images_json = db.Column(db.JSON, default=list)
+    color_images_json = db.Column(db.JSON, default=dict)
     specs_json = db.Column(db.JSON, default=dict)
 
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
@@ -58,6 +59,15 @@ class Product(db.Model):
     @property
     def total_stock(self):
         return sum(v.stock for v in self.variants)
+
+    @property
+    def unique_colors(self):
+        seen = []
+        for v in self.variants:
+            c = (v.color or "").strip()
+            if c and c not in seen:
+                seen.append(c)
+        return seen
 
     @property
     def discount_percent(self):
@@ -96,6 +106,8 @@ class Product(db.Model):
             "subcategory": self.subcategory or "",
             "category_slug": self.category.slug if self.category else "cascos",
             "images": self.images_json or [],
+            "color_images": self.color_images_json or {},
+            "colors": self.unique_colors,
             "specs": self.specs_json or {},
             "total_stock": self.total_stock,
             "variants": [v.to_dict() for v in self.variants],

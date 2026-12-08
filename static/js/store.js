@@ -354,6 +354,35 @@
     btn.classList.add("active");
   }
 
+  function selectCardColor(btn) {
+    const card = btn.closest(".product-card");
+    if (!card) return;
+    const chosenColor = btn.dataset.color || "";
+    const chosenImg = btn.dataset.image || "";
+
+    card.querySelectorAll(".color-chip-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+
+    if (chosenImg) {
+      const imgEl = card.querySelector("img.primary");
+      if (imgEl) imgEl.src = chosenImg;
+      card.querySelectorAll(".card-cta, .card-cart-mini").forEach((actionBtn) => {
+        actionBtn.dataset.image = chosenImg;
+      });
+    }
+
+    let activatedFirst = false;
+    card.querySelectorAll(".size-chip-btn").forEach((sBtn) => {
+      const match = sBtn.dataset.color === chosenColor;
+      sBtn.style.display = match ? "" : "none";
+      sBtn.classList.remove("active");
+      if (match && !activatedFirst) {
+        sBtn.classList.add("active");
+        activatedFirst = true;
+      }
+    });
+  }
+
   function quickAddFromCard(btn) {
     const card = btn.closest(".product-card");
     const activeSizeBtn = card?.querySelector(".size-chip-btn.active");
@@ -414,6 +443,7 @@
     openCart,
     closeCart,
     selectCardSize,
+    selectCardColor,
     quickAddFromCard,
     quickBuyFromCard,
     syncCartPrices,

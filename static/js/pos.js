@@ -88,6 +88,7 @@
     stockBrand: "TODAS",
     stockPage: 1,
     stockPageSize: 10,
+    activeColorByProduct: {},
     channel: "LOCAL",
     paymentMethod: "EFECTIVO",
     priceMode: "CASH",
@@ -223,6 +224,37 @@
     drawer.style.display = "block";
   }
 
+  function getProductColors(p) {
+    if (Array.isArray(p.colors) && p.colors.length) return p.colors;
+    const out = [];
+    for (const v of p.variants || []) {
+      const c = (v.color || "").trim();
+      if (c && !out.includes(c)) out.push(c);
+    }
+    return out;
+  }
+
+  function getActiveProductColor(p) {
+    const colors = getProductColors(p);
+    if (!colors.length) return "";
+    const chosen = state.activeColorByProduct[p.id];
+    return colors.includes(chosen) ? chosen : colors[0];
+  }
+
+  function getProductImageForColor(p, colorName) {
+    if (colorName && p.color_images && p.color_images[colorName]) {
+      return p.color_images[colorName];
+    }
+    return (p.images && p.images[0]) || "/static/images/cat-cascos.jpg";
+  }
+
+  function selectProductColor(productId, colorName, ev) {
+    if (ev && ev.stopPropagation) ev.stopPropagation();
+    state.activeColorByProduct[productId] = colorName;
+    renderCatalog();
+    renderStockTab();
+  }
+
   function renderCatalog() {
     const grid = document.getElementById("posCatalogGrid");
     if (!grid) return;
@@ -234,7 +266,7 @@
       if (state.selectedBrand !== "TODAS" && p.brand !== state.selectedBrand) return false;
       if (!q) return true;
       const inMeta = p.name.toLowerCase().includes(q) || p.brand.toLowerCase().includes(q);
-      const inSku = p.variants.some((v) => v.sku.toLowerCase().includes(q));
+      const inSku = p.variants.some((v) => v.sku.toLowerCase().includes(q) || (v.color || "").toLowerCase().includes(q));
       return inMeta || inSku;
     });
 
@@ -245,12 +277,29 @@
 
     grid.innerHTML = filtered
       .map((p) => {
-        const img = esc((p.images && p.images[0]) || "/static/images/cat-cascos.jpg");
-        const variantsHtml = p.variants
+        const colors = getProductColors(p);
+        const isMultiColor = colors.length > 1;
+        const activeCol = getActiveProductColor(p);
+        const img = esc(getProductImageForColor(p, activeCol));
+
+        const colorPillsHtml = isMultiColor
+          ? `<div class="pos-color-pills" style="padding:0 10px 4px;">` +
+            colors
+              .map((c) => {
+                const colStock = (p.variants || []).filter((v) => v.color === c).reduce((s, v) => s + v.stock, 0);
+                const cJs = c.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+                return `<button type="button" class="pos-color-pill ${c === activeCol ? "active" : ""}" onclick="window.WhipPOS.selectProductColor(${p.id}, '${cJs}', event)">${esc(c)} (${colStock})</button>`;
+              })
+              .join("") +
+            `</div>`
+          : "";
+
+        const visibleVariants = isMultiColor ? (p.variants || []).filter((v) => v.color === activeCol) : p.variants || [];
+        const variantsHtml = visibleVariants
           .map((v) => {
             const disabled = v.stock <= 0 ? "disabled" : "";
             const lowCls = v.stock > 0 && v.stock <= 2 ? "low" : "";
-            return `<button type="button" class="pos-size-btn ${lowCls}" ${disabled} title="SKU: ${esc(v.sku)}" onclick="event.stopPropagation(); window.WhipPOS.addVariant(${v.id})">
+            return `<button type="button" class="pos-size-btn ${lowCls}" ${disabled} title="${esc(v.color)} · SKU: ${esc(v.sku)}" onclick="event.stopPropagation(); window.WhipPOS.addVariant(${v.id})">
               <span>${esc(v.size)}</span>
               <span class="st-qty">${v.stock}</span>
             </button>`;
@@ -268,6 +317,7 @@
               <div style="font-size:11px; color:#00a650; font-weight:700;">Ef/Tr: ${fmt(p.transfer_price)}</div>
             </div>
           </div>
+          ${colorPillsHtml}
           <div class="pos-variants">${variantsHtml}</div>
         </article>`;
       })
@@ -286,6 +336,7 @@
       addVariant(available[0].id);
       return;
     }
+    const isMultiColor = getProductColors(p).length > 1;
     // Múltiples talles disponibles -> abrir selector rápido
     document.getElementById("pickVariantTitle").textContent = p.name;
     document.getElementById("pickVariantSub").textContent =
@@ -294,8 +345,8 @@
       ` · Ef/Tr: ${fmt(p.transfer_price)}`;
     document.getElementById("pickVariantButtons").innerHTML = available
       .map(
-        (v) => `<button type="button" class="btn btn-outline" style="height:52px; flex-direction:column; gap:2px; border-color:#111; color:#111;" onclick="window.WhipPOS.addVariant(${v.id}); document.getElementById('posPickVariantModal').classList.remove('open');">
-          <strong style="font-size:15px;">Talle ${esc(v.size)}</strong>
+        (v) => `<button type="button" class="btn btn-outline" style="height:56px; flex-direction:column; gap:2px; border-color:#111; color:#111;" onclick="window.WhipPOS.addVariant(${v.id}); document.getElementById('posPickVariantModal').classList.remove('open');">
+          <strong style="font-size:14px;">Talle ${esc(v.size)}${isMultiColor ? ` · ${esc(v.color)}` : ""}</strong>
           <span style="font-size:11px; color:#00a650; font-weight:700;">Stock: ${v.stock} u.</span>
         </button>`
       )
@@ -342,7 +393,8 @@
       });
     }
     renderCart();
-    toast(`+1 ${product.name} (${variant.size})`);
+    const multiCol = getProductColors(product).length > 1;
+    toast(`+1 ${product.name} (${variant.size}${multiCol ? " · " + variant.color : ""})`);
   }
 
   async function scanLookup() {
@@ -399,7 +451,7 @@
           (item) => `<div class="pos-cart-row">
             <div class="pos-cart-row-info">
               <div class="pos-cart-row-title">${esc(item.name)}</div>
-              <div class="pos-cart-row-sub">Talle ${esc(item.size)} · ${esc(item.sku)} · ${fmt(getActiveUnitPrice(item))}</div>
+              <div class="pos-cart-row-sub">Talle ${esc(item.size)}${item.color ? ` · ${esc(item.color)}` : ""} · ${esc(item.sku)} · ${fmt(getActiveUnitPrice(item))}</div>
             </div>
             <div class="pos-qty-ctrl">
               <button type="button" onclick="window.WhipPOS.changeQty(${item.variant_id}, -1)">-</button>
@@ -1025,7 +1077,7 @@
       return (
         p.name.toLowerCase().includes(q) ||
         p.brand.toLowerCase().includes(q) ||
-        p.variants.some((v) => v.sku.toLowerCase().includes(q))
+        p.variants.some((v) => v.sku.toLowerCase().includes(q) || (v.color || "").toLowerCase().includes(q))
       );
     });
 
@@ -1039,17 +1091,36 @@
     tbody.innerHTML = pageItems.length
       ? pageItems
           .map((p) => {
-            const img = esc((p.images && p.images[0]) || "/static/images/cat-cascos.jpg");
-            const variantsHtml = p.variants
-              .map(
-                (v) => `<div style="display:inline-flex; align-items:center; gap:4px; margin:2px 4px 2px 0; padding:3px 6px; border-radius:7px; background:#f8f9fa; border:1px solid #e5e7eb; font-size:12px;">
-                  <strong style="min-width:20px; color:#111;">${esc(v.size)}</strong>
-                  <button type="button" onclick="window.WhipPOS.setVariantStock(${v.id}, ${Math.max(0, v.stock - 1)})" style="width:22px;height:22px;border-radius:5px;border:1px solid #d1d5db;background:#fff;color:#111;cursor:pointer;font-weight:800;">-</button>
-                  <span style="min-width:18px;text-align:center;font-weight:800;color:${v.stock === 0 ? "#e63946" : v.stock <= 2 ? "#d97706" : "#00a650"};">${v.stock}</span>
-                  <button type="button" onclick="window.WhipPOS.setVariantStock(${v.id}, ${v.stock + 1})" style="width:22px;height:22px;border-radius:5px;border:1px solid #d1d5db;background:#fff;color:#111;cursor:pointer;font-weight:800;">+</button>
-                </div>`
-              )
-              .join("");
+            const colors = getProductColors(p);
+            const isMultiColor = colors.length > 1;
+            const activeCol = getActiveProductColor(p);
+            const img = esc(getProductImageForColor(p, activeCol));
+
+            const colorPillsHtml = isMultiColor
+              ? `<div class="pos-color-pills">` +
+                colors
+                  .map((c) => {
+                    const colStock = (p.variants || []).filter((v) => v.color === c).reduce((s, v) => s + v.stock, 0);
+                    const cJs = c.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+                    return `<button type="button" class="pos-color-pill ${c === activeCol ? "active" : ""}" onclick="window.WhipPOS.selectProductColor(${p.id}, '${cJs}', event)">${esc(c)} (${colStock})</button>`;
+                  })
+                  .join("") +
+                `</div>`
+              : "";
+
+            const visibleVariants = isMultiColor ? (p.variants || []).filter((v) => v.color === activeCol) : p.variants || [];
+            const variantsHtml =
+              colorPillsHtml +
+              visibleVariants
+                .map(
+                  (v) => `<div style="display:inline-flex; align-items:center; gap:4px; margin:2px 4px 2px 0; padding:3px 6px; border-radius:7px; background:#f8f9fa; border:1px solid #e5e7eb; font-size:12px;" title="${esc(v.color)} · SKU: ${esc(v.sku)}">
+                    <strong style="min-width:20px; color:#111;">${esc(v.size)}</strong>
+                    <button type="button" onclick="window.WhipPOS.setVariantStock(${v.id}, ${Math.max(0, v.stock - 1)})" style="width:22px;height:22px;border-radius:5px;border:1px solid #d1d5db;background:#fff;color:#111;cursor:pointer;font-weight:800;">-</button>
+                    <span style="min-width:18px;text-align:center;font-weight:800;color:${v.stock === 0 ? "#e63946" : v.stock <= 2 ? "#d97706" : "#00a650"};">${v.stock}</span>
+                    <button type="button" onclick="window.WhipPOS.setVariantStock(${v.id}, ${v.stock + 1})" style="width:22px;height:22px;border-radius:5px;border:1px solid #d1d5db;background:#fff;color:#111;cursor:pointer;font-weight:800;">+</button>
+                  </div>`
+                )
+                .join("");
 
             return `<tr>
               <td>
@@ -1553,6 +1624,10 @@
   function renderEditImages() {
     const wrap = document.getElementById("epImagesList");
     if (wrap) wrap.innerHTML = renderImageListHtml(editImages, "edit");
+    if (colorEditor.edit.groups.length) {
+      syncColorEditorFromDom("edit");
+      renderColorEditor("edit");
+    }
   }
 
   function setCoverImage(mode, idx) {
@@ -1579,21 +1654,285 @@
     mode === "new" ? renderNewImages() : renderEditImages();
   }
 
-  function addEditVariantRow(v = { id: "", size: "", color: "Negro Mate", sku: "", stock: 0 }) {
-    const wrap = document.getElementById("epVariantsList");
+  // ---------------- COMPACT COLOR-TAB VARIANT EDITOR (NEW + EDIT) ----------------
+  const colorEditor = {
+    new: { activeIdx: 0, groups: [] },
+    edit: { activeIdx: 0, groups: [] },
+  };
+
+  function getDefaultNewColorGroups() {
+    return [
+      {
+        color: "Negro Mate",
+        image: "",
+        sizes: [
+          { id: "", size: "S", sku: "", stock: 1 },
+          { id: "", size: "M", sku: "", stock: 3 },
+          { id: "", size: "L", sku: "", stock: 2 },
+          { id: "", size: "XL", sku: "", stock: 1 },
+        ],
+      },
+    ];
+  }
+
+  function syncColorEditorFromDom(mode) {
+    const wrapId = mode === "new" ? "pnpColorEditorWrap" : "epColorEditorWrap";
+    const wrap = document.getElementById(wrapId);
+    const st = colorEditor[mode];
+    if (!wrap || !st.groups.length) return;
+    const g = st.groups[st.activeIdx];
+    if (!g) return;
+
+    const colInp = wrap.querySelector(".ce-color-name-input");
+    if (colInp) {
+      g.color = colInp.value.trim() || g.color || "Único";
+    }
+    const imgSel = wrap.querySelector(".ce-color-img-select");
+    if (imgSel) {
+      g.image = imgSel.value || "";
+    }
+    const rows = Array.from(wrap.querySelectorAll(".ce-size-row"));
+    if (rows.length) {
+      g.sizes = rows.map((r) => ({
+        id: r.querySelector(".ce-vid")?.value || "",
+        size: (r.querySelector(".ce-vsize")?.value || "").trim(),
+        sku: (r.querySelector(".ce-vsku")?.value || "").trim(),
+        stock: Math.max(0, parseInt(r.querySelector(".ce-vstock")?.value || "0", 10) || 0),
+      }));
+    }
+  }
+
+  function renderColorEditor(mode) {
+    const wrapId = mode === "new" ? "pnpColorEditorWrap" : "epColorEditorWrap";
+    const wrap = document.getElementById(wrapId);
     if (!wrap) return;
-    const row = document.createElement("div");
-    row.className = "ep-variant-row";
-    row.style.cssText = "display:grid; grid-template-columns:75px 1fr 1.1fr 75px 32px; gap:6px; align-items:center;";
-    row.innerHTML = `
-      <input type="hidden" class="ev-id" value="${v.id || ""}">
-      <input type="text" class="ev-size" value="${(v.size || "").replace(/"/g, "&quot;")}" placeholder="M" required style="height:34px; padding:0 8px; border-radius:7px; border:1px solid #d1d5db; background:#fff; color:#111; font-size:12.5px;">
-      <input type="text" class="ev-color" value="${(v.color || "").replace(/"/g, "&quot;")}" placeholder="Negro" style="height:34px; padding:0 8px; border-radius:7px; border:1px solid #d1d5db; background:#fff; color:#111; font-size:12.5px;">
-      <input type="text" class="ev-sku" value="${(v.sku || "").replace(/"/g, "&quot;")}" placeholder="Auto SKU" style="height:34px; padding:0 8px; border-radius:7px; border:1px solid #d1d5db; background:#fff; color:#111; font-size:12px; font-family:monospace;">
-      <input type="number" class="ev-stock" value="${v.stock ?? 0}" min="0" style="height:34px; padding:0 8px; border-radius:7px; border:1px solid #d1d5db; background:#fff; color:#111; font-weight:700; font-size:12.5px;">
-      <button type="button" onclick="this.parentElement.remove()" title="Quitar talle" style="width:30px; height:34px; border-radius:7px; border:1px solid #fecaca; background:#fef2f2; color:#e63946; cursor:pointer; font-weight:800;">✕</button>
+    const st = colorEditor[mode];
+    if (!st.groups.length) {
+      st.groups = getDefaultNewColorGroups();
+      st.activeIdx = 0;
+    }
+    if (st.activeIdx >= st.groups.length) st.activeIdx = st.groups.length - 1;
+    if (st.activeIdx < 0) st.activeIdx = 0;
+
+    const imgs = mode === "new" ? newImages : editImages;
+    const g = st.groups[st.activeIdx];
+    if (g.image && !imgs.includes(g.image)) {
+      g.image = "";
+    }
+
+    const tabsHtml =
+      st.groups
+        .map((grp, idx) => {
+          const sumStock = (grp.sizes || []).reduce((s, x) => s + (Number(x.stock) || 0), 0);
+          return `<button type="button" class="ce-tab-btn ${idx === st.activeIdx ? "active" : ""}" onclick="window.WhipPOS.selectEditorColorTab('${mode}', ${idx})">
+            <span class="ce-tab-lbl">${esc(grp.color || "Color")}</span>
+            <span style="font-size:10.5px; opacity:0.8;">(${sumStock})</span>
+          </button>`;
+        })
+        .join("") +
+      `<button type="button" class="ce-tab-add" onclick="window.WhipPOS.addEditorColorTab('${mode}')">+ Agregar color</button>`;
+
+    const imgOpts =
+      `<option value="">Portada principal</option>` +
+      imgs
+        .map(
+          (u, idx) =>
+            `<option value="${esc(u)}" ${g.image === u ? "selected" : ""}>Foto #${idx + 1}${idx === 0 ? " (Portada)" : ""}</option>`
+        )
+        .join("");
+    const previewImg = g.image || imgs[0] || "";
+
+    const sizeRowsHtml = (g.sizes || [])
+      .map(
+        (sz, sIdx) => `<div class="ce-size-row" style="display:grid; grid-template-columns:86px 1fr 78px 30px; gap:6px; align-items:center;">
+          <input type="hidden" class="ce-vid" value="${sz.id || ""}">
+          <input type="text" class="ce-vsize" value="${esc(sz.size || "")}" placeholder="M / Único" required style="height:32px; padding:0 8px; border-radius:7px; border:1px solid #d1d5db; background:#fff; color:#111; font-weight:700; font-size:12.5px;">
+          <input type="text" class="ce-vsku" value="${esc(sz.sku || "")}" placeholder="Auto SKU" style="height:32px; padding:0 8px; border-radius:7px; border:1px solid #d1d5db; background:#fff; color:#111; font-size:11.5px; font-family:monospace;">
+          <input type="number" class="ce-vstock" value="${sz.stock ?? 0}" min="0" oninput="window.WhipPOS.refreshEditorTabCounts('${mode}')" style="height:32px; padding:0 8px; border-radius:7px; border:1px solid #d1d5db; background:#fff; color:#111; font-weight:800; font-size:12.5px;">
+          <button type="button" onclick="window.WhipPOS.removeEditorSizeRow('${mode}', ${sIdx})" title="Quitar talle" style="width:28px; height:32px; border-radius:7px; border:1px solid #fecaca; background:#fef2f2; color:#e63946; cursor:pointer; font-weight:800;">✕</button>
+        </div>`
+      )
+      .join("");
+
+    wrap.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
+        <strong style="font-size:13px; color:#111;">🎨 Colores y Talles</strong>
+        <div style="display:flex; gap:5px; align-items:center;">
+          <button type="button" class="btn btn-outline" style="height:25px; padding:0 8px; font-size:11px;" onclick="window.WhipPOS.applyEditorSizePreset('${mode}', 'unico')">Talle Único</button>
+          <button type="button" class="btn btn-outline" style="height:25px; padding:0 8px; font-size:11px;" onclick="window.WhipPOS.applyEditorSizePreset('${mode}', 'smlxl')">S / M / L / XL</button>
+          <button type="button" class="btn btn-outline" style="height:25px; padding:0 9px; font-size:11px; border-color:#111; color:#111;" onclick="window.WhipPOS.addEditorSizeRow('${mode}')">+ Talle</button>
+        </div>
+      </div>
+
+      <div class="ce-tabs-bar">${tabsHtml}</div>
+
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 10px; border-radius:8px; background:#ffffff; border:1px solid #e5e7eb; margin-bottom:8px;">
+        <div style="flex:1; min-width:130px;">
+          <label style="display:block; font-size:10.5px; font-weight:800; color:#6b7280; margin-bottom:2px;">COLOR ACTIVO</label>
+          <input type="text" class="ce-color-name-input" value="${esc(g.color)}" placeholder="Ej: Negro Mate" oninput="window.WhipPOS.onEditorColorNameInput('${mode}', this.value)" style="width:100%; height:30px; padding:0 8px; border-radius:6px; border:1px solid #d1d5db; font-size:12.5px; font-weight:700;">
+        </div>
+        <div style="flex:1.2; min-width:155px;">
+          <label style="display:block; font-size:10.5px; font-weight:800; color:#6b7280; margin-bottom:2px;">FOTO DE ESTE COLOR</label>
+          <div style="display:flex; align-items:center; gap:6px;">
+            <select class="ce-color-img-select" onchange="window.WhipPOS.onEditorColorImageChange('${mode}', this.value)" style="flex:1; height:30px; padding:0 6px; border-radius:6px; border:1px solid #d1d5db; font-size:12px; background:#fff;">
+              ${imgOpts}
+            </select>
+            ${previewImg ? `<img src="${esc(previewImg)}" alt="" style="width:30px; height:30px; border-radius:6px; object-fit:contain; border:1px solid #e5e7eb; background:#f8f9fa; padding:1px;">` : ""}
+          </div>
+        </div>
+        ${
+          st.groups.length > 1
+            ? `<button type="button" onclick="window.WhipPOS.removeEditorColorTab('${mode}', ${st.activeIdx})" title="Eliminar este color y sus talles" style="align-self:flex-end; height:30px; padding:0 9px; border-radius:6px; border:1px solid #fecaca; background:#fef2f2; color:#e63946; font-size:11px; font-weight:700; cursor:pointer;">Eliminar color</button>`
+            : ""
+        }
+      </div>
+
+      <div style="display:grid; grid-template-columns:86px 1fr 78px 30px; gap:6px; font-size:10.5px; color:#6b7280; margin-bottom:4px; font-weight:800; padding:0 2px;">
+        <span>TALLE</span><span>SKU / CÓDIGO</span><span>STOCK</span><span></span>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:5px;">
+        ${sizeRowsHtml || `<div style="font-size:12px; color:#6b7280; padding:6px 2px;">Sin talles en este color. Tocá <strong>+ Talle</strong> arriba.</div>`}
+      </div>
     `;
-    wrap.appendChild(row);
+  }
+
+  function selectEditorColorTab(mode, idx) {
+    syncColorEditorFromDom(mode);
+    colorEditor[mode].activeIdx = idx;
+    renderColorEditor(mode);
+  }
+
+  function addEditorColorTab(mode) {
+    syncColorEditorFromDom(mode);
+    const st = colorEditor[mode];
+    const entered = window.prompt("Nombre del nuevo color (ej: Rojo, Blanco, Azul):", "");
+    if (entered === null) return;
+    const newCol = entered.trim();
+    if (!newCol) return toast("Ingresá un nombre de color válido", true);
+    if (st.groups.some((x) => x.color.toLowerCase() === newCol.toLowerCase())) {
+      return toast("Ese color ya existe en este producto", true);
+    }
+    const templateSizes =
+      st.groups[0] && st.groups[0].sizes.length
+        ? st.groups[0].sizes.map((s) => ({ id: "", size: s.size || "M", sku: "", stock: 0 }))
+        : [
+            { id: "", size: "S", sku: "", stock: 0 },
+            { id: "", size: "M", sku: "", stock: 0 },
+            { id: "", size: "L", sku: "", stock: 0 },
+            { id: "", size: "XL", sku: "", stock: 0 },
+          ];
+    st.groups.push({ color: newCol, image: "", sizes: templateSizes });
+    st.activeIdx = st.groups.length - 1;
+    renderColorEditor(mode);
+  }
+
+  function removeEditorColorTab(mode, idx) {
+    syncColorEditorFromDom(mode);
+    const st = colorEditor[mode];
+    if (st.groups.length <= 1) return;
+    const colName = st.groups[idx]?.color || "este color";
+    if (!confirm(`¿Quitar el color "${colName}" y todos sus talles?`)) return;
+    st.groups.splice(idx, 1);
+    if (st.activeIdx >= st.groups.length) st.activeIdx = st.groups.length - 1;
+    renderColorEditor(mode);
+  }
+
+  function onEditorColorNameInput(mode, val) {
+    const st = colorEditor[mode];
+    const g = st.groups[st.activeIdx];
+    if (!g) return;
+    g.color = val.trim() || "Color";
+    const wrapId = mode === "new" ? "pnpColorEditorWrap" : "epColorEditorWrap";
+    const activeTabLbl = document.querySelector(`#${wrapId} .ce-tab-btn.active .ce-tab-lbl`);
+    if (activeTabLbl) activeTabLbl.textContent = g.color;
+  }
+
+  function onEditorColorImageChange(mode, val) {
+    syncColorEditorFromDom(mode);
+    const st = colorEditor[mode];
+    if (st.groups[st.activeIdx]) st.groups[st.activeIdx].image = val || "";
+    renderColorEditor(mode);
+  }
+
+  function refreshEditorTabCounts(mode) {
+    syncColorEditorFromDom(mode);
+    const st = colorEditor[mode];
+    const wrapId = mode === "new" ? "pnpColorEditorWrap" : "epColorEditorWrap";
+    const btns = document.querySelectorAll(`#${wrapId} .ce-tab-btn`);
+    btns.forEach((b, i) => {
+      const grp = st.groups[i];
+      if (!grp) return;
+      const sum = (grp.sizes || []).reduce((s, x) => s + (Number(x.stock) || 0), 0);
+      const spans = b.querySelectorAll("span");
+      if (spans[1]) spans[1].textContent = `(${sum})`;
+    });
+  }
+
+  function addEditorSizeRow(mode) {
+    syncColorEditorFromDom(mode);
+    const st = colorEditor[mode];
+    const g = st.groups[st.activeIdx];
+    if (!g) return;
+    g.sizes.push({ id: "", size: "", sku: "", stock: 1 });
+    renderColorEditor(mode);
+  }
+
+  function removeEditorSizeRow(mode, sIdx) {
+    syncColorEditorFromDom(mode);
+    const st = colorEditor[mode];
+    const g = st.groups[st.activeIdx];
+    if (!g) return;
+    g.sizes.splice(sIdx, 1);
+    renderColorEditor(mode);
+  }
+
+  function applyEditorSizePreset(mode, preset) {
+    syncColorEditorFromDom(mode);
+    const st = colorEditor[mode];
+    const g = st.groups[st.activeIdx];
+    if (!g) return;
+    if (preset === "unico") {
+      const keepId = g.sizes.find((x) => (x.size || "").toLowerCase() === "único" || (x.size || "").toLowerCase() === "unico")?.id || "";
+      g.sizes = [{ id: keepId, size: "Único", sku: "", stock: 1 }];
+    } else {
+      const bySize = new Map((g.sizes || []).map((x) => [(x.size || "").toUpperCase(), x]));
+      g.sizes = ["S", "M", "L", "XL"].map((sz) => bySize.get(sz) || { id: "", size: sz, sku: "", stock: 1 });
+    }
+    renderColorEditor(mode);
+  }
+
+  function collectEditorVariantsAndColorImages(mode) {
+    syncColorEditorFromDom(mode);
+    const st = colorEditor[mode];
+    const variants = [];
+    const color_images = {};
+    for (const grp of st.groups) {
+      const cName = (grp.color || "").trim() || "Único";
+      if (grp.image) {
+        color_images[cName] = grp.image;
+      }
+      for (const sz of grp.sizes || []) {
+        const sName = (sz.size || "").trim();
+        if (!sName) continue;
+        variants.push({
+          id: sz.id || null,
+          size: sName,
+          color: cName,
+          sku: (sz.sku || "").trim(),
+          stock: Math.max(0, parseInt(sz.stock || 0, 10) || 0),
+        });
+      }
+    }
+    return { variants, color_images };
+  }
+
+  function openNewProductModal() {
+    if (!colorEditor.new.groups.length) {
+      colorEditor.new.groups = getDefaultNewColorGroups();
+      colorEditor.new.activeIdx = 0;
+    }
+    renderColorEditor("new");
+    document.getElementById("posNewProductModal")?.classList.add("open");
   }
 
   function openEditProduct(productId) {
@@ -1619,11 +1958,27 @@
     document.getElementById("epImageUrlInput").value = "";
 
     editImages = [...(p.images || [])];
-    renderEditImages();
 
-    const vWrap = document.getElementById("epVariantsList");
-    vWrap.innerHTML = "";
-    (p.variants || []).forEach((v) => addEditVariantRow(v));
+    // Agrupar variantes existentes por color
+    const groupedMap = new Map();
+    const cImgs = p.color_images || {};
+    for (const v of p.variants || []) {
+      const cName = (v.color || "Único").trim() || "Único";
+      if (!groupedMap.has(cName)) {
+        groupedMap.set(cName, { color: cName, image: cImgs[cName] || "", sizes: [] });
+      }
+      groupedMap.get(cName).sizes.push({
+        id: v.id,
+        size: v.size,
+        sku: v.sku,
+        stock: v.stock,
+      });
+    }
+    colorEditor.edit.groups = groupedMap.size ? Array.from(groupedMap.values()) : getDefaultNewColorGroups();
+    colorEditor.edit.activeIdx = 0;
+
+    renderEditImages();
+    renderColorEditor("edit");
 
     document.getElementById("posEditProductModal").classList.add("open");
   }
@@ -1667,17 +2022,14 @@
   document.getElementById("posEditProductForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const id = parseInt(document.getElementById("epId").value, 10);
+    const { variants, color_images } = collectEditorVariantsAndColorImages("edit");
+    if (!variants.length) {
+      return toast("Agregá al menos un talle al producto.", true);
+    }
+
     const btn = document.getElementById("epSaveBtn");
     btn.disabled = true;
     btn.textContent = "Guardando...";
-
-    const variants = Array.from(document.querySelectorAll("#epVariantsList .ep-variant-row")).map((row) => ({
-      id: row.querySelector(".ev-id").value || null,
-      size: row.querySelector(".ev-size").value.trim(),
-      color: row.querySelector(".ev-color").value.trim(),
-      sku: row.querySelector(".ev-sku").value.trim(),
-      stock: parseInt(row.querySelector(".ev-stock").value || "0", 10) || 0,
-    }));
 
     const payload = {
       name: document.getElementById("epName").value.trim(),
@@ -1693,6 +2045,7 @@
       is_outlet: document.getElementById("epIsOutlet").checked,
       description: document.getElementById("epDescription").value.trim(),
       images: editImages,
+      color_images,
       variants,
     };
 
@@ -1723,6 +2076,10 @@
   function renderNewImages() {
     const wrap = document.getElementById("pnpImagesList");
     if (wrap) wrap.innerHTML = renderImageListHtml(newImages, "new");
+    if (colorEditor.new.groups.length) {
+      syncColorEditorFromDom("new");
+      renderColorEditor("new");
+    }
   }
 
   async function uploadNewImage(input) {
@@ -1791,6 +2148,10 @@
 
   document.getElementById("posNewProductForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
+    const { variants, color_images } = collectEditorVariantsAndColorImages("new");
+    if (!variants.length) {
+      return toast("Agregá al menos un talle al producto.", true);
+    }
     const payload = {
       name: document.getElementById("pnpName").value.trim(),
       brand: document.getElementById("pnpBrand").value.trim(),
@@ -1800,14 +2161,12 @@
       local_list_price: parseInputARS(document.getElementById("pnpLocalListPrice").value) || null,
       cash_price: parseInputARS(document.getElementById("pnpCashPrice").value) || null,
       compare_at_price: parseInputARS(document.getElementById("pnpComparePrice").value) || null,
-      color: document.getElementById("pnpColor").value.trim(),
+      color: variants[0]?.color || "Negro Mate",
       description: document.getElementById("pnpDescription").value.trim(),
       images: newImages,
+      color_images,
+      variants,
       is_outlet: Boolean(document.getElementById("pnpIsOutlet")?.checked),
-      stock_s: parseInt(document.getElementById("pnpStockS").value || "0", 10),
-      stock_m: parseInt(document.getElementById("pnpStockM").value || "0", 10),
-      stock_l: parseInt(document.getElementById("pnpStockL").value || "0", 10),
-      stock_xl: parseInt(document.getElementById("pnpStockXL").value || "0", 10),
     };
     const res = await fetch("/api/admin/products", {
       method: "POST",
@@ -1824,7 +2183,10 @@
       document.getElementById("pnpDescription").value = "";
       document.getElementById("pnpImageUrlInput").value = "";
       newImages = [];
+      colorEditor.new.groups = getDefaultNewColorGroups();
+      colorEditor.new.activeIdx = 0;
       renderNewImages();
+      renderColorEditor("new");
       toast("✅ Producto creado y publicado en la tienda");
       await loadState();
     } else {
@@ -1839,14 +2201,15 @@
     const p = state.products.find((x) => x.id === productId);
     if (!p) return;
     barcodeProduct = p;
+    const isMultiColor = getProductColors(p).length > 1;
 
     document.getElementById("barcodeProductTitle").textContent = `${p.brand} — ${p.name}`;
     const qtyWrap = document.getElementById("barcodeQtyControls");
     qtyWrap.innerHTML = (p.variants || [])
       .map(
         (v) => `<div style="display:inline-flex; align-items:center; gap:6px; padding:6px 10px; border-radius:8px; background:#fff; border:1px solid #d1d5db; font-size:12px;">
-          <strong style="color:#111;">Talle ${v.size}</strong>
-          <span style="font-family:monospace; color:#6b7280; font-size:11px;">${v.sku}</span>
+          <strong style="color:#111;">Talle ${esc(v.size)}${isMultiColor ? ` (${esc(v.color)})` : ""}</strong>
+          <span style="font-family:monospace; color:#6b7280; font-size:11px;">${esc(v.sku)}</span>
           <input type="number" class="bc-qty-input" data-variant-id="${v.id}" value="${v.stock > 0 ? v.stock : 1}" min="0" max="50" oninput="window.WhipPOS.renderBarcodePreview()" style="width:52px; height:28px; padding:0 6px; border-radius:6px; border:1px solid #d1d5db; background:#f8f9fa; color:#111; font-weight:700; text-align:center;">
         </div>`
       )
@@ -2290,6 +2653,7 @@
       renderCatalog();
     },
     clickProductCard,
+    selectProductColor,
     setChannel(ch, btn) {
       state.channel = ch;
       document.querySelectorAll("#posChannelGroup .pos-choice-btn").forEach((b) => b.classList.remove("active"));
@@ -2400,7 +2764,17 @@
     toggleActive,
     toggleOutlet,
     deleteProduct,
+    openNewProductModal,
     openEditProduct,
+    selectEditorColorTab,
+    addEditorColorTab,
+    removeEditorColorTab,
+    onEditorColorNameInput,
+    onEditorColorImageChange,
+    refreshEditorTabCounts,
+    addEditorSizeRow,
+    removeEditorSizeRow,
+    applyEditorSizePreset,
     openBarcodeModal,
     renderBarcodePreview,
     printBarcodes,
@@ -2420,7 +2794,6 @@
     setCoverFromGallery,
     deleteFromGallery,
     importProductsFile,
-    addEditVariantRow,
     setSalesFilter(f, btn) {
       state.salesFilter = f;
       document.querySelectorAll(".sales-filter-btn").forEach((b) => b.classList.remove("active"));

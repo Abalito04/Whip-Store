@@ -1624,7 +1624,8 @@ button, input, select {
   font-weight: 700;
   color: var(--muted);
 }
-.size-chip-btn {
+.size-chip-btn,
+.color-chip-btn {
   padding: 2px 7px;
   font-size: 10.5px;
   font-weight: 800;
@@ -1635,8 +1636,10 @@ button, input, select {
   cursor: pointer;
   transition: all 0.12s;
 }
-.size-chip-btn:hover { border-color: var(--ink); }
-.size-chip-btn.active {
+.size-chip-btn:hover,
+.color-chip-btn:hover { border-color: var(--ink); }
+.size-chip-btn.active,
+.color-chip-btn.active {
   background: var(--ink);
   border-color: var(--ink);
   color: #ffffff;

@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}?v=30">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/pos.css') }}?v=8">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/pos.css') }}?v=9">
   <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
 </head>
 <body>
@@ -237,7 +237,7 @@
             📤 Importar Excel / CSV
             <input type="file" id="posImportFileInput" accept=".xlsx,.csv" style="display:none;" onchange="window.WhipPOS.importProductsFile(this)">
           </label>
-          <button type="button" class="btn btn-cta" style="height:40px; font-size:13px;" onclick="document.getElementById('posNewProductModal').classList.add('open')">+ Nuevo Producto</button>
+          <button type="button" class="btn btn-cta" style="height:40px; font-size:13px;" onclick="window.WhipPOS.openNewProductModal()">+ Nuevo Producto</button>
         </div>
       </div>
 
@@ -567,9 +567,8 @@
           <div class="field"><label>Precio Efectivo / Transf.</label><input type="text" inputmode="decimal" class="ars-price-input" id="pnpCashPrice" placeholder="Igual a 3 s/interés si vacío"></div>
           <div class="field"><label>Precio tachado (oferta)</label><input type="text" inputmode="decimal" class="ars-price-input" id="pnpComparePrice" placeholder="Sin oferta"></div>
         </div>
-        <div class="form-grid" style="align-items:center;">
-          <div class="field"><label>Color</label><input type="text" id="pnpColor" value="Negro Mate"></div>
-          <label style="display:flex; align-items:center; gap:8px; font-size:13px; font-weight:700; cursor:pointer; padding-top:16px;">
+        <div style="display:flex; align-items:center; gap:14px;">
+          <label style="display:flex; align-items:center; gap:8px; font-size:13px; font-weight:700; cursor:pointer;">
             <input type="checkbox" id="pnpIsOutlet"> 🏷️ Es producto Outlet (Usado)
           </label>
         </div>
@@ -596,12 +595,8 @@
           </div>
         </div>
 
-        <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:8px;">
-          <div class="field"><label>Stock S</label><input type="number" id="pnpStockS" value="1" min="0"></div>
-          <div class="field"><label>Stock M</label><input type="number" id="pnpStockM" value="3" min="0"></div>
-          <div class="field"><label>Stock L</label><input type="number" id="pnpStockL" value="2" min="0"></div>
-          <div class="field"><label>Stock XL</label><input type="number" id="pnpStockXL" value="1" min="0"></div>
-        </div>
+        <!-- COLORES Y TALLES (PESTAÑAS COMPACTAS) -->
+        <div id="pnpColorEditorWrap" style="padding:12px; border-radius:10px; background:#f8f9fa; border:1px solid #e5e7eb;"></div>
         <div style="display:flex; gap:10px; margin-top:6px;">
           <button type="button" class="btn btn-outline" style="flex:1;" onclick="document.getElementById('posNewProductModal').classList.remove('open')">Cancelar</button>
           <button type="submit" class="btn btn-cta" style="flex:1;">Guardar y Publicar</button>
@@ -679,17 +674,8 @@
           </div>
         </div>
 
-        <!-- TALLES / VARIANTES -->
-        <div style="padding:12px; border-radius:10px; background:#f8f9fa; border:1px solid #e5e7eb;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-            <strong style="font-size:13px; color:#111;">🏷️ Talles / Variantes y Stock</strong>
-            <button type="button" class="btn btn-outline" style="height:28px; padding:0 10px; font-size:11.5px;" onclick="window.WhipPOS.addEditVariantRow()">+ Agregar talle</button>
-          </div>
-          <div style="display:grid; grid-template-columns:75px 1fr 1.1fr 75px 32px; gap:6px; font-size:11px; color:var(--muted); margin-bottom:5px; font-weight:700;">
-            <span>Talle</span><span>Color</span><span>SKU / Código</span><span>Stock</span><span></span>
-          </div>
-          <div id="epVariantsList" style="display:flex; flex-direction:column; gap:6px;"></div>
-        </div>
+        <!-- COLORES Y TALLES (PESTAÑAS COMPACTAS) -->
+        <div id="epColorEditorWrap" style="padding:12px; border-radius:10px; background:#f8f9fa; border:1px solid #e5e7eb;"></div>
 
         <div style="display:flex; gap:10px; margin-top:4px;">
           <button type="button" class="btn btn-outline" style="flex:1;" onclick="document.getElementById('posEditProductModal').classList.remove('open')">Cancelar</button>
@@ -822,6 +808,6 @@
   <div id="posToast" class="pos-toast"></div>
 {% endif %}
 
-<script src="{{ url_for('static', filename='js/pos.js') }}?v=33"></script>
+<script src="{{ url_for('static', filename='js/pos.js') }}?v=34"></script>
 </body>
 </html>
