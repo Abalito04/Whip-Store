@@ -353,3 +353,11 @@ class CashMovement(db.Model):
             "description": self.description or "",
             "created_at": fmt_ar(self.created_at),
         }
+
+
+class StoreSetting(db.Model):
+    __tablename__ = "store_settings"
+
+    key = db.Column(db.String(80), primary_key=True)
+    value = db.Column(db.Text, default="")
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

@@ -78,6 +78,8 @@
     closedSessions: [],
     recentSales: [],
     recentMovements: [],
+    andreaniOrigin: { code: "", name: "", address: "" },
+    andreaniOriginBranches: null,
     cart: [], // { variant_id, product_id, name, size, color, sku, price, stock, quantity }
     selectedCategory: "todas",
     selectedSubcat: "",
@@ -148,6 +150,8 @@
       state.closedSessions = data.closed_sessions || [];
       state.recentSales = data.recent_sales || [];
       state.recentMovements = data.recent_movements || [];
+      state.andreaniOrigin = data.andreani_origin || { code: "", name: "", address: "" };
+      renderAndreaniOriginSummary();
 
       renderHeaderStatus();
       renderBrands();
@@ -2574,6 +2578,90 @@
     await updateOrderField(orderId, "tracking_code", val);
   }
 
+  function renderAndreaniOriginSummary() {
+    const lbl = document.getElementById("andreaniOriginSummaryLbl");
+    if (!lbl) return;
+    const orig = state.andreaniOrigin || {};
+    if (orig.code) {
+      lbl.textContent = orig.name ? orig.name : `Código ${orig.code}`;
+    } else {
+      lbl.textContent = "Automático (Sucursal central)";
+    }
+  }
+
+  async function toggleAndreaniOriginPanel() {
+    const panel = document.getElementById("andreaniOriginPanel");
+    const sel = document.getElementById("andreaniOriginSelect");
+    if (!panel || !sel) return;
+    const isOpening = panel.style.display === "none";
+    panel.style.display = isOpening ? "block" : "none";
+    if (!isOpening) return;
+
+    sel.innerHTML = `<option value="">Consultando puntos Andreani / Pickit en CP 6300...</option>`;
+    try {
+      const res = await fetch("/api/admin/andreani/origin-branches");
+      const data = await res.json();
+      if (!data.ok) {
+        sel.innerHTML = `<option value="">${esc(data.error || "No se pudieron cargar los puntos")}</option>`;
+        return;
+      }
+      state.andreaniOriginBranches = data.branches || [];
+      const currCode = data.current_code || "";
+      const opts = [
+        `<option value="" ${!currCode ? "selected" : ""}>🏢 Automático — Sucursal central asignada por Andreani</option>`,
+      ];
+      for (const b of state.andreaniOriginBranches) {
+        const typeTag = b.type ? `[${b.type}] ` : "";
+        const addrTag = b.address ? ` — ${b.address}` : "";
+        const hrsTag = b.hours ? ` (${b.hours})` : "";
+        opts.push(
+          `<option value="${esc(b.code)}" data-name="${esc(b.name)}" data-address="${esc(b.address)}" ${b.code === currCode ? "selected" : ""}>${esc(typeTag + b.name + addrTag + hrsTag)}</option>`
+        );
+      }
+      sel.innerHTML = opts.join("");
+    } catch {
+      sel.innerHTML = `<option value="">Error de conexión consultando puntos de origen</option>`;
+    }
+  }
+
+  async function saveAndreaniOriginBranch() {
+    const sel = document.getElementById("andreaniOriginSelect");
+    const btn = document.getElementById("andreaniOriginSaveBtn");
+    if (!sel) return;
+    const opt = sel.options[sel.selectedIndex];
+    const code = sel.value || "";
+    const name = opt?.dataset?.name || "";
+    const address = opt?.dataset?.address || "";
+
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Guardando...";
+    }
+    try {
+      const res = await fetch("/api/admin/andreani/origin-branch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code, name, address }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        state.andreaniOrigin = data.andreani_origin || { code, name, address };
+        renderAndreaniOriginSummary();
+        document.getElementById("andreaniOriginPanel").style.display = "none";
+        toast(code ? `📍 Punto de origen fijado: ${name || code}` : "📍 Origen restablecido a Sucursal automática");
+      } else {
+        toast(data.error || "Error al guardar punto de origen", true);
+      }
+    } catch {
+      toast("Error de conexión al guardar punto de origen", true);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Guardar por defecto";
+      }
+    }
+  }
+
   function sendOrderTrackingWhatsApp(orderId) {
     const o = state.recentSales.find((x) => x.id === orderId);
     if (!o) return;
@@ -2903,6 +2991,8 @@
     },
     updateOrderField,
     saveTracking,
+    toggleAndreaniOriginPanel,
+    saveAndreaniOriginBranch,
     sendOrderTrackingWhatsApp,
     createAndreaniShipment,
     cancelOrder,

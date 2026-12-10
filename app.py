@@ -36,6 +36,7 @@ from models import (
     Product,
     ProductVariant,
     StockMovement,
+    StoreSetting,
     db,
 )
 from seed import seed_database
@@ -155,6 +156,61 @@ SHIPPING_SPEC_HELMET = {
 }
 
 
+def _get_store_setting(key, default=""):
+    try:
+        row = db.session.get(StoreSetting, key)
+        return (row.value if row and row.value is not None else default).strip()
+    except Exception:
+        db.session.rollback()
+        return default
+
+
+def _set_store_setting(key, value):
+    row = db.session.get(StoreSetting, key)
+    if not row:
+        row = StoreSetting(key=key, value=str(value or ""))
+        db.session.add(row)
+    else:
+        row.value = str(value or "")
+
+
+def _get_configured_andreani_origin_code():
+    saved = _get_store_setting("andreani_origin_code", "")
+    if saved:
+        return saved
+    return os.environ.get("ANDREANI_SUCURSAL_ORIGEN", "").strip()
+
+
+def _format_andreani_branch_item(b):
+    if not isinstance(b, dict):
+        return None
+    code = str(b.get("Codigo") or b.get("codigo") or b.get("code") or "").strip()
+    if not code:
+        return None
+    desc = str(b.get("Descripcion") or b.get("descripcion") or code).strip()
+    dir_obj = b.get("Direccion") if isinstance(b.get("Direccion"), dict) else (b.get("direccion") if isinstance(b.get("direccion"), dict) else {})
+    calle = str(dir_obj.get("Calle") or dir_obj.get("calle") or "").strip()
+    num = str(dir_obj.get("Numero") or dir_obj.get("numero") or "").strip()
+    loc = str(dir_obj.get("Localidad") or dir_obj.get("localidad") or "").strip()
+    parts = []
+    if calle and num:
+        parts.append(f"{calle} {num}")
+    elif calle:
+        parts.append(calle)
+    if loc:
+        parts.append(loc)
+    direccion = ", ".join(parts)
+    tipo = str(b.get("Tipo") or b.get("tipo") or "").strip()
+    horario = str(b.get("HorarioDeAtencion") or b.get("horarioDeAtencion") or "").strip()
+    return {
+        "code": code,
+        "name": desc,
+        "address": direccion,
+        "type": tipo,
+        "hours": horario,
+    }
+
+
 def _get_andreani_wc_session(credential_id, force_refresh=False):
     now = time.time()
     if (
@@ -163,6 +219,9 @@ def _get_andreani_wc_session(credential_id, force_refresh=False):
         and _ANDREANI_WC_CACHE["cred_hash"] == credential_id
         and now < _ANDREANI_WC_CACHE["expires_at"]
     ):
+        pinned = _get_configured_andreani_origin_code()
+        if pinned:
+            _ANDREANI_WC_CACHE["branch_origin"] = pinned
         return _ANDREANI_WC_CACHE
 
     req = UrlRequest(
@@ -186,29 +245,32 @@ def _get_andreani_wc_session(credential_id, force_refresh=False):
     raw_ct = str(info.get("clientType") or info.get("tipoCliente") or "pyme").strip().lower()
     client_type = "corporativo" if "corp" in raw_ct else "pyme"
 
-    branch_origin = os.environ.get("ANDREANI_SUCURSAL_ORIGEN", "").strip()
+    branch_origin = _get_configured_andreani_origin_code()
+    default_branch_origin = ""
+    try:
+        b_req = UrlRequest(
+            f"{ANDREANI_WC_BASE_URL}/api/v1/Branch/default-origin?postalCode={STORE_ORIGIN_CP}",
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "X-Auth-Token": access_token,
+                "User-Agent": "WhipStore/1.0 (AndreaniPyme)",
+            },
+        )
+        with urlopen(b_req, timeout=4) as b_resp:
+            b_json = _json.loads(b_resp.read().decode("utf-8") or "{}")
+        b_data = b_json.get("response", b_json) if isinstance(b_json, dict) else b_json
+        if isinstance(b_data, dict) and isinstance(b_data.get("data"), (dict, list)):
+            b_data = b_data["data"]
+        if isinstance(b_data, list) and b_data:
+            b_data = b_data[0]
+        if isinstance(b_data, dict):
+            default_branch_origin = str(b_data.get("Codigo") or b_data.get("codigo") or b_data.get("code") or "").strip()
+    except Exception:
+        default_branch_origin = ""
+
     if not branch_origin:
-        try:
-            b_req = UrlRequest(
-                f"{ANDREANI_WC_BASE_URL}/api/v1/Branch/default-origin?postalCode={STORE_ORIGIN_CP}",
-                headers={
-                    "Content-Type": "application/json",
-                    "Accept": "application/json",
-                    "X-Auth-Token": access_token,
-                    "User-Agent": "WhipStore/1.0 (AndreaniPyme)",
-                },
-            )
-            with urlopen(b_req, timeout=4) as b_resp:
-                b_json = _json.loads(b_resp.read().decode("utf-8") or "{}")
-            b_data = b_json.get("response", b_json) if isinstance(b_json, dict) else b_json
-            if isinstance(b_data, dict) and isinstance(b_data.get("data"), (dict, list)):
-                b_data = b_data["data"]
-            if isinstance(b_data, list) and b_data:
-                b_data = b_data[0]
-            if isinstance(b_data, dict):
-                branch_origin = str(b_data.get("Codigo") or b_data.get("codigo") or b_data.get("code") or "").strip()
-        except Exception:
-            branch_origin = ""
+        branch_origin = default_branch_origin
 
     _ANDREANI_WC_CACHE.update(
         {
@@ -216,6 +278,7 @@ def _get_andreani_wc_session(credential_id, force_refresh=False):
             "access_token": access_token,
             "client_type": client_type,
             "branch_origin": branch_origin,
+            "default_branch_origin": default_branch_origin,
             "contratos": info.get("contratos") if isinstance(info.get("contratos"), list) else [],
             "expires_at": now + 3600 * 4,
         }
@@ -321,8 +384,9 @@ def _create_andreani_wc_shipment(order, dni_override=""):
                 print(f"Aviso buscando sucursal Andreani destino CP {cp_dest}: {exc}")
 
         origin_obj = {"postal_code": STORE_ORIGIN_CP}
-        if sess.get("branch_origin"):
-            origin_obj["code_branch"] = sess["branch_origin"]
+        eff_branch_origin = _get_configured_andreani_origin_code() or sess.get("branch_origin") or sess.get("default_branch_origin") or ""
+        if eff_branch_origin:
+            origin_obj["code_branch"] = eff_branch_origin
 
         endpoint_path = (
             "/api/v1/Corporative/ShippingRegistration"
@@ -447,8 +511,9 @@ def _fetch_andreani_wc_rates(cp_str, credential_id, spec=None):
                 }
             ],
         }
-        if sess.get("branch_origin"):
-            body_dict["branch_code_origin"] = sess["branch_origin"]
+        eff_branch_origin = _get_configured_andreani_origin_code() or sess.get("branch_origin") or sess.get("default_branch_origin") or ""
+        if eff_branch_origin:
+            body_dict["branch_code_origin"] = eff_branch_origin
 
         req = UrlRequest(
             f"{ANDREANI_WC_BASE_URL}{endpoint_path}",
@@ -2976,6 +3041,129 @@ def api_admin_order_andreani_create(order_id):
     )
 
 
+@app.route("/api/admin/andreani/origin-branches", methods=["GET"])
+def api_admin_andreani_origin_branches():
+    unauth = require_admin()
+    if unauth:
+        return unauth
+
+    current_code = _get_store_setting("andreani_origin_code", "") or os.environ.get("ANDREANI_SUCURSAL_ORIGEN", "").strip()
+    current_name = _get_store_setting("andreani_origin_name", "")
+    current_addr = _get_store_setting("andreani_origin_address", "")
+
+    credential_id = os.environ.get("ANDREANI_CREDENTIAL_ID", "").strip()
+    if not credential_id:
+        return jsonify(
+            {
+                "ok": False,
+                "configured": False,
+                "current_code": current_code,
+                "current_name": current_name,
+                "current_address": current_addr,
+                "error": "Falta configurar ANDREANI_CREDENTIAL_ID (activo en producción / Railway).",
+            }
+        ), 400
+
+    try:
+        sess = _get_andreani_wc_session(credential_id)
+        req = UrlRequest(
+            f"{ANDREANI_WC_BASE_URL}/api/v1/Branch/origin?postalCode={STORE_ORIGIN_CP}",
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "X-Auth-Token": sess["access_token"],
+                "User-Agent": "WhipStore/1.0 (AndreaniPyme)",
+            },
+        )
+        with urlopen(req, timeout=8) as resp:
+            raw = _json.loads(resp.read().decode("utf-8") or "{}")
+        raw_list = ((raw.get("response") or {}) if isinstance(raw, dict) else {}).get("data") or []
+        branches = []
+        if isinstance(raw_list, list):
+            for item in raw_list:
+                fmt_b = _format_andreani_branch_item(item)
+                if fmt_b:
+                    branches.append(fmt_b)
+        return jsonify(
+            {
+                "ok": True,
+                "postal_code": STORE_ORIGIN_CP,
+                "current_code": current_code,
+                "current_name": current_name,
+                "current_address": current_addr,
+                "default_code": sess.get("default_branch_origin") or "",
+                "branches": branches,
+            }
+        )
+    except Exception as exc:
+        return jsonify({"ok": False, "error": f"No se pudieron consultar los puntos de origen en Andreani: {exc}"}), 502
+
+
+@app.route("/api/admin/andreani/origin-branch", methods=["POST"])
+def api_admin_save_andreani_origin_branch():
+    unauth = require_admin()
+    if unauth:
+        return unauth
+
+    data = request.get_json(silent=True) or {}
+    code = str(data.get("code") or "").strip()[:40]
+    name = str(data.get("name") or "").strip()[:160]
+    address = str(data.get("address") or "").strip()[:200]
+
+    _set_store_setting("andreani_origin_code", code)
+    _set_store_setting("andreani_origin_name", name if code else "")
+    _set_store_setting("andreani_origin_address", address if code else "")
+    db.session.commit()
+
+    _ANDREANI_WC_CACHE["branch_origin"] = code or _ANDREANI_WC_CACHE.get("default_branch_origin") or ""
+    _ANDREANI_QUOTE_CACHE.clear()
+
+    # Sincronizar también en la cuenta de Andreani PyMEs (PATCH /api/v1/Settings/origin)
+    synced_remote = False
+    credential_id = os.environ.get("ANDREANI_CREDENTIAL_ID", "").strip()
+    if credential_id:
+        try:
+            sess = _get_andreani_wc_session(credential_id)
+            settings_body = {
+                "calle": "",
+                "numero": "",
+                "piso": "",
+                "localidad": "Santa Rosa",
+                "provincia": "La Pampa",
+                "codigoPostal": STORE_ORIGIN_CP,
+                "remitente": "Whip Store",
+                "sucursalAsignada": code,
+            }
+            s_req = UrlRequest(
+                f"{ANDREANI_WC_BASE_URL}/api/v1/Settings/origin",
+                data=_json.dumps(settings_body).encode("utf-8"),
+                method="PATCH",
+                headers={
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                    "X-Auth-Token": sess["access_token"],
+                    "User-Agent": "WhipStore/1.0 (AndreaniPyme)",
+                },
+            )
+            with urlopen(s_req, timeout=8) as s_resp:
+                s_resp.read()
+            synced_remote = True
+        except Exception as exc:
+            print(f"Aviso sincronizando Settings/origin en Andreani: {exc}")
+
+    return jsonify(
+        {
+            "ok": True,
+            "synced_remote": synced_remote,
+            "andreani_origin": {
+                "code": code,
+                "name": name if code else "",
+                "address": address if code else "",
+            },
+        }
+    )
+
+
 # ---------------------------------------------------------------------------
 # API POS LOCAL (/api/pos/*) — Punto de Venta, Caja Diaria e Historial Stock
 # ---------------------------------------------------------------------------
@@ -3021,6 +3209,11 @@ def api_pos_state():
             "closed_sessions": [s.to_dict(include_movements=False) for s in closed_sessions],
             "recent_sales": [o.to_dict() for o in recent_sales],
             "recent_movements": [m.to_dict() for m in recent_movements],
+            "andreani_origin": {
+                "code": _get_store_setting("andreani_origin_code", "") or os.environ.get("ANDREANI_SUCURSAL_ORIGEN", "").strip(),
+                "name": _get_store_setting("andreani_origin_name", ""),
+                "address": _get_store_setting("andreani_origin_address", ""),
+            },
         }
     )
 
