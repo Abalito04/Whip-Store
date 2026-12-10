@@ -549,6 +549,25 @@
 
   let currentReceiptOrder = null;
 
+  function formatArWhatsAppPhone(raw) {
+    let d = String(raw || "").replace(/\D/g, "");
+    if (!d) return "";
+    if (d.startsWith("549") && d.length >= 12) return d;
+    if (d.startsWith("54") && !d.startsWith("549") && d.length >= 11) {
+      d = d.slice(2);
+    }
+    if (d.startsWith("0")) d = d.slice(1);
+    if (d.length === 12) {
+      if (d.startsWith("1115")) d = "11" + d.slice(4);
+      else if (d.slice(3, 5) === "15") d = d.slice(0, 3) + d.slice(5);
+      else if (d.slice(4, 6) === "15") d = d.slice(0, 4) + d.slice(6);
+    }
+    if (d.length >= 10 && !d.startsWith("54")) {
+      return "549" + d;
+    }
+    return d.length >= 8 ? (d.startsWith("54") ? d : "549" + d) : "";
+  }
+
   function openReceiptModal(order) {
     currentReceiptOrder = order;
     const area = document.getElementById("receiptPrintArea");
@@ -586,8 +605,8 @@
         order.items.map((i) => `• ${i.quantity}x ${i.product_name} (${i.variant_label}) - ${fmt(i.unit_price * i.quantity)}`).join("\n") +
         `\n\n*Total:* ${fmt(order.total)} (${order.payment_method})\n¡Gracias por tu compra!`
     );
-    const cleanPhone = (order.customer_phone || "").replace(/\D/g, "");
-    waBtn.href = cleanPhone.length >= 8 ? `https://wa.me/549${cleanPhone}?text=${waText}` : `https://wa.me/?text=${waText}`;
+    const waPhone = formatArWhatsAppPhone(order.customer_phone);
+    waBtn.href = waPhone ? `https://wa.me/${waPhone}?text=${waText}` : `https://wa.me/?text=${waText}`;
 
     document.getElementById("receiptModal").classList.add("open");
   }
@@ -2412,9 +2431,16 @@
               <option value="DELIVERED" ${o.shipping_status === "DELIVERED" ? "selected" : ""}>Entregado</option>
             </select>
             ${ch === "WEB" ? `<div style="display:flex; gap:4px;">
-              <input type="text" id="trk-${o.id}" value="${esc(o.tracking_code || "")}" placeholder="Tracking..." style="width:110px; height:26px; font-size:11px; padding:0 6px; border-radius:6px; border:1px solid #d1d5db; background:#fff; color:#111;">
+              <input type="text" id="trk-${o.id}" value="${esc(o.tracking_code || "")}" placeholder="Tracking 36000..." style="width:112px; height:26px; font-size:11px; padding:0 6px; border-radius:6px; border:1px solid #d1d5db; background:#fff; color:#111;">
               <button type="button" class="btn btn-outline" style="height:26px; padding:0 6px; font-size:10.5px;" onclick="window.WhipPOS.saveTracking(${o.id})">OK</button>
             </div>` : ""}
+            ${
+              ch === "WEB" && o.payment_status !== "CANCELLED"
+                ? `<button type="button" class="btn btn-outline" style="height:26px; padding:0 8px; font-size:11px; border-color:#86efac; background:#f0fdf4; color:#065f46; font-weight:700;" title="Abrir WhatsApp del cliente con el seguimiento listo" onclick="window.WhipPOS.sendOrderTrackingWhatsApp(${o.id})">
+                     💬 ${((o.shipping_option || "").toUpperCase() === "RETIRO_LOCAL") ? "Avisar retiro (Wsp)" : "Enviar Tracking (Wsp)"}
+                   </button>`
+                : ""
+            }
             ${
               ch === "WEB" && o.payment_status !== "CANCELLED" && (o.shipping_option || "").toUpperCase() !== "RETIRO_LOCAL"
                 ? o.andreani_pedido_id
@@ -2546,6 +2572,73 @@
   async function saveTracking(orderId) {
     const val = document.getElementById(`trk-${orderId}`)?.value.trim() || "";
     await updateOrderField(orderId, "tracking_code", val);
+  }
+
+  function sendOrderTrackingWhatsApp(orderId) {
+    const o = state.recentSales.find((x) => x.id === orderId);
+    if (!o) return;
+
+    const firstName = String(o.customer_name || "Cliente").trim().split(/\s+/)[0] || "Cliente";
+    const itemsLines = (o.items || [])
+      .map((i) => `• ${i.quantity}x ${i.product_name}${i.variant_label ? ` (${i.variant_label})` : ""}`)
+      .join("\n");
+    const isPickup = (o.shipping_option || "").toUpperCase() === "RETIRO_LOCAL";
+
+    let msg = "";
+    if (isPickup) {
+      msg =
+        `¡Hola *${firstName}*! 👋 Te escribimos de *Whip Store*.\n\n` +
+        `¡Tu pedido *#${o.order_number}* ya está preparado y listo para retirar por nuestro local en Santa Rosa! 📍🏍️\n` +
+        (itemsLines ? `${itemsLines}\n\n` : "\n") +
+        `¡Te esperamos! Cualquier consulta escribinos por acá. 🙌`;
+    } else {
+      const inp = document.getElementById(`trk-${orderId}`);
+      let trk = (inp ? inp.value : o.tracking_code || "").trim();
+      const isOnlyInternalPedidoId =
+        Boolean(o.andreani_pedido_id) && trk === o.andreani_pedido_id && !/^36\d{10,}$/.test(trk);
+
+      if (!trk || isOnlyInternalPedidoId) {
+        const entered = window.prompt(
+          "Pegá el código de seguimiento de Andreani de la etiqueta (15 dígitos, ej: 36000...):",
+          isOnlyInternalPedidoId ? "" : trk
+        );
+        if (entered === null) return;
+        trk = entered.trim();
+        if (!trk) {
+          toast("Ingresá el número de seguimiento para enviarlo por WhatsApp.", true);
+          return;
+        }
+        if (inp) inp.value = trk;
+      }
+
+      if (trk !== (o.tracking_code || "").trim()) {
+        updateOrderField(orderId, "tracking_code", trk);
+      }
+
+      const cleanTrk = trk.replace(/\s+/g, "");
+      const trackingUrl = `https://www.andreani.com/#!/informacionEnvio/${encodeURIComponent(cleanTrk)}`;
+      const isSucursal = (o.shipping_option || "").toUpperCase() === "ANDREANI_SUCURSAL";
+      const destLine = isSucursal
+        ? `Modalidad: *Retiro en Sucursal Andreani* (${o.city || "tu localidad"})`
+        : o.shipping_address
+        ? `Destino: *${o.shipping_address}, ${o.city || ""}*`
+        : "";
+
+      msg =
+        `¡Hola *${firstName}*! 👋 Te escribimos de *Whip Store*.\n\n` +
+        `¡Tu pedido *#${o.order_number}* ya fue despachado por *Andreani*! 🚚📦\n` +
+        (itemsLines ? `${itemsLines}\n` : "") +
+        (destLine ? `${destLine}\n` : "") +
+        `\n🔎 *Código de seguimiento:* ${cleanTrk}\n` +
+        `👉 *Seguí tu envío en vivo acá:*\n${trackingUrl}\n\n` +
+        `Cualquier consulta estamos a disposición. ¡Muchas gracias por tu compra! 🏍️🔥`;
+    }
+
+    const waPhone = formatArWhatsAppPhone(o.customer_phone);
+    const waUrl = waPhone
+      ? `https://wa.me/${waPhone}?text=${encodeURIComponent(msg)}`
+      : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+    window.open(waUrl, "_blank", "noopener");
   }
 
   async function createAndreaniShipment(orderId, isResend = false) {
@@ -2810,6 +2903,7 @@
     },
     updateOrderField,
     saveTracking,
+    sendOrderTrackingWhatsApp,
     createAndreaniShipment,
     cancelOrder,
     deleteOrder,
