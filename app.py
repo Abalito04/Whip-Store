@@ -259,6 +259,18 @@ def _create_andreani_wc_shipment(order, dni_override=""):
     spec = _resolve_shipping_spec_from_variants(v_qty) if v_qty else dict(SHIPPING_SPEC_HELMET)
     qty = max(1, int(spec.get("quantity") or 1))
     unit_price = max(1000, int(round(float(spec.get("valor_declarado") or 10000) / qty)))
+    first_sku = ""
+    for it in order.items:
+        if it.variant_id:
+            v_obj = db.session.get(ProductVariant, it.variant_id)
+            if v_obj and v_obj.sku:
+                first_sku = str(v_obj.sku).strip()[:60]
+                break
+    remito_val = (
+        f"{order.order_number}-R{int(time.time()) % 1000}"
+        if (order.andreani_pedido_id or "").strip()
+        else str(order.order_number)
+    )
 
     last_err = None
     for attempt in range(2):
@@ -338,19 +350,18 @@ def _create_andreani_wc_shipment(order, dni_override=""):
             },
             "products": [
                 {
+                    "price": float(unit_price),
                     "quantity": qty,
-                    "price": unit_price,
-                    "dimensions": {
-                        "width": float(spec.get("width") or 18.0),
-                        "height": float(spec.get("height") or 15.0),
-                        "depth": float(spec.get("depth") or 20.0),
-                        "grams": max(200, int(round(float(spec.get("kilos") or 1.5) * 1000))),
-                    },
+                    "kgrams": round(max(0.2, float(spec.get("kilos") or 1.5)), 3),
+                    "width": float(spec.get("width") or 18.0),
+                    "depth": float(spec.get("depth") or 20.0),
+                    "height": float(spec.get("height") or 15.0),
+                    "sku": first_sku,
                 }
             ],
             "force_bigger": False,
             "email_merchant": os.environ.get("ADMIN_EMAIL", "admin@whip-helmets.com.ar").strip(),
-            "remito": str(order.order_number),
+            "remito": remito_val,
         }
 
         req = UrlRequest(
@@ -2944,12 +2955,13 @@ def api_admin_order_andreani_create(order_id):
     if dni_in:
         order.customer_dni = dni_in[:20]
 
+    old_pedido_id = (order.andreani_pedido_id or "").strip()
     res_info, err_msg = _create_andreani_wc_shipment(order, dni_override=dni_in)
     if err_msg:
         return jsonify({"ok": False, "error": err_msg}), 400
 
     order.andreani_pedido_id = res_info["pedido_id"][:100]
-    if not order.tracking_code:
+    if not order.tracking_code or order.tracking_code == old_pedido_id:
         order.tracking_code = res_info["pedido_id"][:80]
     if order.shipping_status == "UNFULFILLED":
         order.shipping_status = "PREPARING"

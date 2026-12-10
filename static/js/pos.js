@@ -2420,9 +2420,12 @@
                 ? o.andreani_pedido_id
                   ? `<div style="display:flex; flex-direction:column; gap:3px; margin-top:2px;">
                        <span style="font-size:10.5px; font-weight:700; color:#00a650;">✅ Andreani #${esc(o.andreani_pedido_id)}</span>
-                       <a href="https://pymes.andreani.com/ver-envios?tab=integraciones" target="_blank" rel="noopener" class="btn btn-outline" style="height:24px; padding:0 7px; font-size:10.5px; display:inline-flex; align-items:center; justify-content:center; text-decoration:none; border-color:#111; color:#111;">🖨️ Pagar / Etiqueta ↗</a>
+                       <div style="display:flex; gap:4px;">
+                         <a href="https://pymes.andreani.com/ver-envios?tab=integraciones" target="_blank" rel="noopener" class="btn btn-outline" style="flex:1; height:24px; padding:0 7px; font-size:10.5px; display:inline-flex; align-items:center; justify-content:center; text-decoration:none; border-color:#111; color:#111;">🖨️ Pagar / Etiqueta ↗</a>
+                         <button type="button" id="andreani-btn-${o.id}" title="Volver a enviar a Andreani con medidas actualizadas" class="btn btn-outline" style="height:24px; padding:0 6px; font-size:10.5px; border-color:#6b7280; color:#374151;" onclick="window.WhipPOS.createAndreaniShipment(${o.id}, true)">↻</button>
+                       </div>
                      </div>`
-                  : `<button type="button" id="andreani-btn-${o.id}" class="btn btn-outline" style="height:26px; padding:0 8px; font-size:11px; margin-top:2px; border-color:#e63946; color:#e63946; font-weight:700;" onclick="window.WhipPOS.createAndreaniShipment(${o.id})">🚚 Enviar a Andreani</button>`
+                  : `<button type="button" id="andreani-btn-${o.id}" class="btn btn-outline" style="height:26px; padding:0 8px; font-size:11px; margin-top:2px; border-color:#e63946; color:#e63946; font-weight:700;" onclick="window.WhipPOS.createAndreaniShipment(${o.id}, false)">🚚 Enviar a Andreani</button>`
                 : ""
             }
           </div>
@@ -2545,8 +2548,13 @@
     await updateOrderField(orderId, "tracking_code", val);
   }
 
-  async function createAndreaniShipment(orderId) {
+  async function createAndreaniShipment(orderId, isResend = false) {
     const o = state.recentSales.find((x) => x.id === orderId);
+    if (isResend) {
+      if (!confirm("¿Generar un nuevo pre-envío en Andreani PyMEs para este pedido?\n\nRecordá descartar/no pagar el borrador anterior en el panel de Andreani.")) {
+        return;
+      }
+    }
     let dni = (o && o.customer_dni ? String(o.customer_dni) : "").replace(/\D/g, "");
     if (!dni) {
       const entered = window.prompt("Ingresá el DNI del destinatario (requerido por Andreani PyMEs):", "");
