@@ -1,6 +1,7 @@
 {% extends "base.html" %}
-{% set _seo_imgs = product.images_json or ['/static/images/cat-cascos.jpg'] %}
-{% set _seo_img = _seo_imgs[0] if _seo_imgs[0].startswith('http') else (SITE_URL ~ _seo_imgs[0]) %}
+{% set _raw_imgs = product.images_json or ['/static/images/cat-cascos.jpg'] %}
+{% set _seo_img_first = (_raw_imgs[0] | cld(1000)) %}
+{% set _seo_img = _seo_img_first if _seo_img_first.startswith('http') else (SITE_URL ~ _seo_img_first) %}
 {% set _seo_desc = (product.brand ~ ' ' ~ product.name ~ ' — ' ~ (product.price|ars) ~ '. ' ~ (product.description or 'Stock real en Whip Store Argentina. Envíos a todo el país por Andreani.'))[:160] %}
 {% block title %}{{ product.name }} | Whip Store{% endblock %}
 {% block meta_description %}{{ _seo_desc }}{% endblock %}
@@ -14,7 +15,7 @@
   "@context": "https://schema.org",
   "@type": "Product",
   "name": product.name,
-  "image": _seo_imgs | map('replace', '/static/', SITE_URL ~ '/static/') | list,
+  "image": [_seo_img],
   "description": product.description or (product.brand ~ ' ' ~ product.name),
   "brand": {"@type": "Brand", "name": product.brand},
   "sku": (product.variants[0].sku if product.variants else ('WHIP-' ~ product.id)),
@@ -47,15 +48,15 @@
             {{ product.discount_percent }}% OFF
           </span>
         {% endif %}
-        <img id="pdpMainImg" src="{{ imgs[0] }}" alt="{{ product.name }}">
+        <img id="pdpMainImg" src="{{ imgs[0] | cld(1000) }}" alt="{{ product.name }}" decoding="async">
         <span class="pdp-zoom-hint">🔍 Ver fotos</span>
       </div>
 
       {% if imgs|length > 1 %}
       <div class="pdp-thumbs">
         {% for img in imgs %}
-          <button type="button" class="pdp-thumb {{ 'active' if loop.first else '' }}" data-img="{{ img }}">
-            <img src="{{ img }}" alt="{{ product.name }} foto {{ loop.index }}">
+          <button type="button" class="pdp-thumb {{ 'active' if loop.first else '' }}" data-img="{{ img | cld(1000) }}">
+            <img src="{{ img | cld(480) }}" alt="{{ product.name }} foto {{ loop.index }}" loading="lazy" decoding="async">
           </button>
         {% endfor %}
       </div>
@@ -216,7 +217,7 @@
       {% if imgs|length > 1 %}
         <button type="button" class="gallery-nav-btn prev" id="galleryPrev" aria-label="Foto anterior">‹</button>
       {% endif %}
-      <img id="galleryModalImg" src="{{ imgs[0] }}" alt="{{ product.name }}">
+      <img id="galleryModalImg" src="{{ imgs[0] | cld(1000) }}" alt="{{ product.name }}" loading="lazy" decoding="async">
       {% if imgs|length > 1 %}
         <button type="button" class="gallery-nav-btn next" id="galleryNext" aria-label="Foto siguiente">›</button>
       {% endif %}
@@ -225,7 +226,7 @@
       <div class="gallery-thumbs" id="galleryThumbs">
         {% for img in imgs %}
           <button type="button" class="gallery-thumb {{ 'active' if loop.first else '' }}" data-index="{{ loop.index0 }}">
-            <img src="{{ img }}" alt="{{ product.name }} miniatura {{ loop.index }}">
+            <img src="{{ img | cld(480) }}" alt="{{ product.name }} miniatura {{ loop.index }}" loading="lazy" decoding="async">
           </button>
         {% endfor %}
       </div>
@@ -252,7 +253,9 @@
     const galleryModal = document.getElementById("pdpGalleryModal");
     const galleryModalImg = document.getElementById("galleryModalImg");
     const galleryCounter = document.getElementById("galleryCounter");
-    const allImgs = product.images && product.images.length ? product.images : [mainImg.src];
+    const cld = (u, w) => (window.WhipStore && window.WhipStore.cldUrl ? window.WhipStore.cldUrl(u, w) : u);
+    const rawImgs = product.images && product.images.length ? product.images : [mainImg.src];
+    const allImgs = rawImgs.map((u) => cld(u, 1000));
     let currentImgIdx = 0;
 
     function syncMainImage(idx) {
@@ -288,12 +291,13 @@
 
     function showImageByUrl(url) {
       if (!url) return;
-      const idx = allImgs.indexOf(url);
+      const hiUrl = cld(url, 1000);
+      const idx = allImgs.indexOf(hiUrl);
       if (idx >= 0) {
         syncMainImage(idx);
       } else {
-        mainImg.src = url;
-        if (galleryModalImg) galleryModalImg.src = url;
+        mainImg.src = hiUrl;
+        if (galleryModalImg) galleryModalImg.src = hiUrl;
       }
     }
 
@@ -318,10 +322,10 @@
             const active = c === selectedColor ? "active" : "";
             const colStock = (product.variants || []).filter((v) => v.color === c).reduce((s, v) => s + v.stock, 0);
             const out = colStock === 0 ? "out" : "";
-            const thumbUrl = product.color_images && product.color_images[c] ? product.color_images[c] : "";
+            const thumbUrl = product.color_images && product.color_images[c] ? cld(product.color_images[c], 480) : "";
             const escC = String(c).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
             const thumbHtml = thumbUrl
-              ? `<img src="${thumbUrl.replace(/"/g, "&quot;")}" alt="" style="width:20px; height:20px; object-fit:contain; border-radius:4px; background:#fff; border:1px solid #e5e7eb;">`
+              ? `<img src="${thumbUrl.replace(/"/g, "&quot;")}" alt="" loading="lazy" decoding="async" style="width:20px; height:20px; object-fit:contain; border-radius:4px; background:#fff; border:1px solid #e5e7eb;">`
               : "";
             return `<button type="button" class="size-btn color-opt-btn ${active} ${out}" data-color="${escC}" style="width:auto; min-width:74px; padding:0 12px; display:inline-flex; align-items:center; justify-content:center; gap:6px;">${thumbHtml}<span>${escC}</span></button>`;
           })
@@ -392,10 +396,12 @@
 
     function addSelectedVariant(goToCheckout) {
       if (!selectedVariant) return;
-      const chosenImg =
+      const chosenImg = cld(
         (product.color_images && product.color_images[selectedVariant.color]) ||
         product.images[0] ||
-        "/static/images/cat-cascos.jpg";
+        "/static/images/cat-cascos.jpg",
+        480
+      );
       const res = window.WhipStore.addToCart({
         product_id: product.id,
         variant_id: selectedVariant.id,

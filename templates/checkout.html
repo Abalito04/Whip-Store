@@ -599,9 +599,10 @@
       document.getElementById("coSummaryItems").innerHTML = cart
         .map((i) => {
           const unitPrice = isCashMode && Number(i.cash_price) > 0 ? Number(i.cash_price) : Number(i.price);
+          const thumbSrc = window.WhipStore && window.WhipStore.cldUrl ? window.WhipStore.cldUrl(i.image, 480) : i.image;
           return `
         <div style="display:flex; gap:10px; align-items:center; padding:8px 0; border-bottom:1px solid #e5e7eb;">
-          <img src="${i.image}" style="width:48px; height:48px; object-fit:contain; background:#fff; border:1px solid #e5e7eb; border-radius:7px; padding:3px;">
+          <img src="${thumbSrc}" alt="" loading="lazy" decoding="async" style="width:48px; height:48px; object-fit:contain; background:#fff; border:1px solid #e5e7eb; border-radius:7px; padding:3px;">
           <div style="flex:1; min-width:0;">
             <div style="font-size:12.5px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${i.name}</div>
             <div style="font-size:11.5px; color:#6b7280;">Talle ${i.size} × ${i.quantity}</div>

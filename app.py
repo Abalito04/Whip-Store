@@ -894,6 +894,24 @@ def format_ars(value):
         return "$ 0"
 
 
+def optimize_cloudinary_url(url, width=480):
+    u = str(url or "").strip()
+    if not u or "res.cloudinary.com" not in u or "/upload/" not in u:
+        return u
+    prefix, rest = u.split("/upload/", 1)
+    if not rest:
+        return u
+    parts = rest.split("/", 1)
+    if len(parts) == 2 and re.match(r"^(?:f_|q_|w_|h_|c_|dpr_|ar_)", parts[0]):
+        rest = parts[1]
+    return f"{prefix}/upload/f_auto,q_auto,w_{int(width)}/{rest}"
+
+
+@app.template_filter("cld")
+def cld_filter(url, width=480):
+    return optimize_cloudinary_url(url, width=width)
+
+
 def _site_base_url():
     env_url = os.environ.get("BASE_URL", "").strip().rstrip("/")
     if env_url:

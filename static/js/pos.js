@@ -10,6 +10,23 @@
     return cents > 0 ? `${neg}$ ${intPart},${String(cents).padStart(2, "0")}` : `${neg}$ ${intPart}`;
   }
 
+  function cldUrl(url, width = 480) {
+    const u = String(url || "").trim();
+    if (!u || !u.includes("res.cloudinary.com") || !u.includes("/upload/")) return u;
+    const idx = u.indexOf("/upload/");
+    const prefix = u.slice(0, idx);
+    let rest = u.slice(idx + 8);
+    if (!rest) return u;
+    const slashIdx = rest.indexOf("/");
+    if (slashIdx > 0) {
+      const firstSeg = rest.slice(0, slashIdx);
+      if (/^(?:f_|q_|w_|h_|c_|dpr_|ar_)/.test(firstSeg)) {
+        rest = rest.slice(slashIdx + 1);
+      }
+    }
+    return `${prefix}/upload/f_auto,q_auto,w_${Number(width) || 480}/${rest}`;
+  }
+
   function fmtInputARS(val, allowZero = false) {
     if (val === null || val === undefined || val === "") return "";
     if (typeof val === "number") {
@@ -84,6 +101,7 @@
     selectedCategory: "todas",
     selectedSubcat: "",
     selectedBrand: "TODAS",
+    posCatalogLimit: 24,
     salesFilter: "ALL",
     stockCategory: "todas",
     stockSubcat: "",
@@ -245,11 +263,12 @@
     return colors.includes(chosen) ? chosen : colors[0];
   }
 
-  function getProductImageForColor(p, colorName) {
-    if (colorName && p.color_images && p.color_images[colorName]) {
-      return p.color_images[colorName];
-    }
-    return (p.images && p.images[0]) || "/static/images/cat-cascos.jpg";
+  function getProductImageForColor(p, colorName, width = 480) {
+    const raw =
+      colorName && p.color_images && p.color_images[colorName]
+        ? p.color_images[colorName]
+        : (p.images && p.images[0]) || "/static/images/cat-cascos.jpg";
+    return cldUrl(raw, width);
   }
 
   function selectProductColor(productId, colorName, ev) {
@@ -259,9 +278,17 @@
     renderStockTab();
   }
 
+  function loadMorePosCatalog() {
+    state.posCatalogLimit += 24;
+    renderCatalog();
+  }
+
   function renderCatalog() {
     const grid = document.getElementById("posCatalogGrid");
+    const panel = document.getElementById("pos-tab-mostrador");
     if (!grid) return;
+    // Evitar montar 500+ imágenes si la pestaña Mostrador está oculta
+    if (panel && panel.style.display === "none") return;
     const q = (document.getElementById("posScannerInput")?.value || "").trim().toLowerCase();
 
     const filtered = state.products.filter((p) => {
@@ -279,12 +306,15 @@
       return;
     }
 
-    grid.innerHTML = filtered
+    const visibleSlice = filtered.slice(0, state.posCatalogLimit);
+    const remaining = filtered.length - visibleSlice.length;
+
+    const cardsHtml = visibleSlice
       .map((p) => {
         const colors = getProductColors(p);
         const isMultiColor = colors.length > 1;
         const activeCol = getActiveProductColor(p);
-        const img = esc(getProductImageForColor(p, activeCol));
+        const img = esc(getProductImageForColor(p, activeCol, 480));
 
         const colorPillsHtml = isMultiColor
           ? `<div class="pos-color-pills" style="padding:0 10px 4px;">` +
@@ -312,7 +342,7 @@
 
         return `<article class="pos-card" onclick="window.WhipPOS.clickProductCard(${p.id})" title="Clic para agregar o elegir talle">
           <div class="pos-card-top">
-            <div class="pos-card-thumb"><img src="${img}" alt="${esc(p.name)}"></div>
+            <div class="pos-card-thumb"><img src="${img}" alt="${esc(p.name)}" loading="lazy" decoding="async"></div>
             <div class="pos-card-info">
               <div class="pos-card-brand">${esc(p.brand)}</div>
               <div class="pos-card-name">${esc(p.name)}</div>
@@ -326,6 +356,17 @@
         </article>`;
       })
       .join("");
+
+    const moreHtml =
+      remaining > 0
+        ? `<div style="grid-column:1/-1; text-align:center; padding:10px 0;">
+             <button type="button" class="btn btn-outline" style="height:38px; padding:0 20px; font-size:12.5px; background:#fff;" onclick="window.WhipPOS.loadMorePosCatalog()">
+               Mostrar más productos (${remaining} restantes)
+             </button>
+           </div>`
+        : "";
+
+    grid.innerHTML = cardsHtml + moreHtml;
   }
 
   function clickProductCard(productId) {
@@ -1148,7 +1189,7 @@
             return `<tr>
               <td>
                 <div style="display:flex; align-items:center; gap:10px;">
-                  <img src="${img}" alt="" title="Clic para ampliar fotos" onclick="window.WhipPOS.openProductGallery(${p.id})" style="width:42px;height:42px;border-radius:7px;object-fit:contain;background:#f8f9fa;border:1px solid #e5e7eb;padding:2px;cursor:zoom-in;">
+                  <img src="${img}" alt="" loading="lazy" decoding="async" title="Clic para ampliar fotos" onclick="window.WhipPOS.openProductGallery(${p.id})" style="width:42px;height:42px;border-radius:7px;object-fit:contain;background:#f8f9fa;border:1px solid #e5e7eb;padding:2px;cursor:zoom-in;">
                   <div>
                     <div style="font-weight:700; font-size:13px; color:#111;">${esc(p.name)}</div>
                     <div style="font-size:11.5px; color:#6b7280;">${esc(p.brand)} · Total: ${p.total_stock} u.</div>
@@ -1508,7 +1549,7 @@
         const isCover = idx === 0;
         return `<div style="position:relative; width:112px; border-radius:10px; background:#ffffff; padding:5px; border:${isCover ? "2px solid #111111" : "1px solid #d1d5db"}; display:flex; flex-direction:column; gap:4px; align-items:center;">
           <div onclick="window.WhipPOS.openImageGallery('${mode}', ${idx})" title="Clic para ver en grande" style="position:relative; width:100px; height:88px; border-radius:6px; background:#f8f9fa; padding:3px; display:flex; align-items:center; justify-content:center; overflow:hidden; cursor:zoom-in;">
-            <img src="${esc(url)}" alt="" style="width:100%; height:100%; object-fit:contain;">
+            <img src="${esc(cldUrl(url, 480))}" alt="" loading="lazy" decoding="async" style="width:100%; height:100%; object-fit:contain;">
             <span style="position:absolute; bottom:3px; right:3px; background:rgba(17,17,17,0.72); color:#fff; font-size:9.5px; font-weight:700; padding:1px 5px; border-radius:999px; pointer-events:none;">🔍 Ver</span>
           </div>
           <button type="button" onclick="window.WhipPOS.removeImage('${mode}', ${idx})" title="Quitar foto" style="position:absolute; top:-7px; right:-7px; width:20px; height:20px; border-radius:50%; border:none; background:#e63946; color:#fff; font-size:11px; font-weight:800; cursor:pointer; display:flex; align-items:center; justify-content:center;">✕</button>
@@ -1548,7 +1589,7 @@
 
     document.getElementById("posGalleryTitle").textContent = galleryState.title || "Vista de fotos";
     document.getElementById("posGalleryCounter").textContent = `${galleryState.idx + 1} / ${list.length}${galleryState.idx === 0 ? " · ★ Portada principal" : ""}`;
-    document.getElementById("posGalleryImg").src = list[galleryState.idx];
+    document.getElementById("posGalleryImg").src = cldUrl(list[galleryState.idx], 1000);
 
     const prevBtn = document.getElementById("posGalleryPrev");
     const nextBtn = document.getElementById("posGalleryNext");
@@ -1574,7 +1615,7 @@
       thumbsWrap.innerHTML = list
         .map(
           (u, i) => `<button type="button" class="gallery-thumb ${i === galleryState.idx ? "active" : ""}" onclick="window.WhipPOS.selectImageGallery(${i})" title="Foto #${i + 1}">
-            <img src="${esc(u)}" alt="">
+            <img src="${esc(cldUrl(u, 480))}" alt="" loading="lazy" decoding="async">
           </button>`
         )
         .join("");
@@ -1800,7 +1841,7 @@
             <select class="ce-color-img-select" onchange="window.WhipPOS.onEditorColorImageChange('${mode}', this.value)" style="flex:1; height:30px; padding:0 6px; border-radius:6px; border:1px solid #d1d5db; font-size:12px; background:#fff;">
               ${imgOpts}
             </select>
-            ${previewImg ? `<img src="${esc(previewImg)}" alt="" style="width:30px; height:30px; border-radius:6px; object-fit:contain; border:1px solid #e5e7eb; background:#f8f9fa; padding:1px;">` : ""}
+            ${previewImg ? `<img src="${esc(cldUrl(previewImg, 480))}" alt="" loading="lazy" decoding="async" style="width:30px; height:30px; border-radius:6px; object-fit:contain; border:1px solid #e5e7eb; background:#f8f9fa; padding:1px;">` : ""}
           </div>
         </div>
         ${
@@ -2815,6 +2856,7 @@
       const target = document.getElementById("pos-tab-" + name);
       if (target) target.style.display = "block";
       if (name === "mostrador") {
+        renderCatalog();
         setTimeout(() => document.getElementById("posScannerInput")?.focus(), 50);
       }
     },
@@ -2822,6 +2864,7 @@
       state.selectedCategory = cat;
       state.selectedSubcat = "";
       state.selectedBrand = "TODAS";
+      state.posCatalogLimit = 24;
       document.querySelectorAll("#posCategoryCards .pos-cat-card").forEach((b) => b.classList.remove("active"));
       if (btn) btn.classList.add("active");
       document.querySelectorAll("#posSubcatPills .pill-btn").forEach((b) => b.classList.toggle("active", b.dataset.sub === ""));
@@ -2831,6 +2874,7 @@
     setPosSubcat(sub, btn) {
       state.selectedSubcat = sub;
       state.selectedBrand = "TODAS";
+      state.posCatalogLimit = 24;
       document.querySelectorAll("#posSubcatPills .pill-btn").forEach((b) => b.classList.remove("active"));
       if (btn) btn.classList.add("active");
       renderBrands();
@@ -2838,11 +2882,13 @@
     },
     setBrand(b) {
       state.selectedBrand = b;
+      state.posCatalogLimit = 24;
       renderBrands();
       renderCatalog();
     },
     clickProductCard,
     selectProductColor,
+    loadMorePosCatalog,
     setChannel(ch, btn) {
       state.channel = ch;
       document.querySelectorAll("#posChannelGroup .pos-choice-btn").forEach((b) => b.classList.remove("active"));

@@ -19,6 +19,23 @@
     return cents > 0 ? `${neg}$ ${intPart},${String(cents).padStart(2, "0")}` : `${neg}$ ${intPart}`;
   }
 
+  function cldUrl(url, width = 480) {
+    const u = String(url || "").trim();
+    if (!u || !u.includes("res.cloudinary.com") || !u.includes("/upload/")) return u;
+    const idx = u.indexOf("/upload/");
+    const prefix = u.slice(0, idx);
+    let rest = u.slice(idx + 8);
+    if (!rest) return u;
+    const slashIdx = rest.indexOf("/");
+    if (slashIdx > 0) {
+      const firstSeg = rest.slice(0, slashIdx);
+      if (/^(?:f_|q_|w_|h_|c_|dpr_|ar_)/.test(firstSeg)) {
+        rest = rest.slice(slashIdx + 1);
+      }
+    }
+    return `${prefix}/upload/f_auto,q_auto,w_${Number(width) || 480}/${rest}`;
+  }
+
   function getCart() {
     try {
       const raw = localStorage.getItem(CART_KEY);
@@ -148,7 +165,7 @@
         (item) => `
       <div class="cart-item">
         <a href="/producto/${item.slug}">
-          <img src="${item.image}" alt="${item.name}">
+          <img src="${cldUrl(item.image, 480)}" alt="${item.name}" loading="lazy" decoding="async">
         </a>
         <div style="flex:1; min-width:0;">
           <div style="display:flex; justify-content:space-between; gap:8px;">
@@ -274,7 +291,7 @@
               .map(
                 (p) => `
               <a class="search-item" href="/producto/${encodeURIComponent(p.slug)}">
-                <img src="${esc(p.images[0] || "/static/images/cat-cascos.jpg")}" alt="${esc(p.name)}">
+                <img src="${esc(cldUrl(p.images[0] || "/static/images/cat-cascos.jpg", 480))}" alt="${esc(p.name)}" loading="lazy" decoding="async">
                 <div class="search-item-info">
                   <div class="search-item-title">${esc(p.name)}</div>
                   <div class="search-item-brand">${esc(p.brand)}</div>
@@ -435,6 +452,7 @@
 
   window.WhipStore = {
     formatARS,
+    cldUrl,
     getCart,
     addToCart,
     updateQty,

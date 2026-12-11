@@ -105,7 +105,7 @@
   <div class="container cat-banners">
     {% for cat in categories %}
       <a href="/categoria/{{ cat.slug }}" class="cat-banner">
-        <img src="{{ url_for('static', filename='images/banner2.png') }}" alt="{{ cat.name }}">
+        <img src="{{ url_for('static', filename='images/banner2.png') }}" alt="{{ cat.name }}" loading="lazy" decoding="async">
         <div class="cat-banner-content">
           <h3>{{ cat.name }}</h3>
           <span>Ver categoría →</span>
@@ -159,6 +159,7 @@
 
     <div class="product-grid" id="homeCatalogGrid">
       {% for product in products %}
+        {% set defer_card_img = loop.index > 12 %}
         {% include "_product_card.html" %}
       {% endfor %}
     </div>
@@ -276,6 +277,11 @@
         grid.appendChild(card);
         if (pageCards.has(card)) {
           card.style.display = "";
+          const lazyImg = card.querySelector("img[data-src]");
+          if (lazyImg && lazyImg.dataset.src) {
+            lazyImg.src = lazyImg.dataset.src;
+            lazyImg.removeAttribute("data-src");
+          }
         }
       });
 

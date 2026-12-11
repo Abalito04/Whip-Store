@@ -5,8 +5,9 @@
 {% set in_stock_variants = product.variants | selectattr('stock', 'gt', 0) | list %}
 {% set in_stock_colors = in_stock_variants | map(attribute='color') | unique | list %}
 {% set first_color = in_stock_colors[0] if in_stock_colors else '' %}
-{% set first_img = c_imgs.get(first_color, default_img) if (in_stock_colors|length > 1) else default_img %}
-<article class="product-card" data-brand="{{ product.brand }}" data-price="{{ product.price }}" data-category="{{ product.category.slug if product.category else 'cascos' }}" data-subcategory="{{ product.subcategory or '' }}" data-outlet="{{ 'true' if product.is_outlet else 'false' }}">
+{% set first_img = (c_imgs.get(first_color, default_img) if (in_stock_colors|length > 1) else default_img) | cld(480) %}
+{% set is_deferred = defer_card_img | default(false) %}
+<article class="product-card" data-brand="{{ product.brand }}" data-price="{{ product.price }}" data-category="{{ product.category.slug if product.category else 'cascos' }}" data-subcategory="{{ product.subcategory or '' }}" data-outlet="{{ 'true' if product.is_outlet else 'false' }}"{% if is_deferred %} style="display:none;"{% endif %}>
   <a href="/producto/{{ product.slug }}" class="card-media">
     <div class="card-badges">
       {% if total_stock == 0 %}
@@ -26,7 +27,19 @@
       {% endif %}
     </div>
 
-    <img class="primary" src="{{ first_img }}" alt="{{ product.name }}" style="{{ 'opacity:0.5; filter:grayscale(1);' if total_stock == 0 else '' }}">
+    <img
+      class="primary"
+      {% if is_deferred %}
+      src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+      data-src="{{ first_img }}"
+      {% else %}
+      src="{{ first_img }}"
+      {% endif %}
+      alt="{{ product.name }}"
+      loading="lazy"
+      decoding="async"
+      style="{{ 'opacity:0.5; filter:grayscale(1);' if total_stock == 0 else '' }}"
+    >
   </a>
 
   <div class="card-body">
@@ -54,7 +67,7 @@
                 type="button"
                 class="color-chip-btn {{ 'active' if loop.first else '' }}"
                 data-color="{{ c }}"
-                data-image="{{ c_imgs.get(c, default_img) }}"
+                data-image="{{ c_imgs.get(c, default_img) | cld(480) }}"
                 onclick="window.WhipStore.selectCardColor(this)"
               >{{ c }}</button>
             {% endfor %}
