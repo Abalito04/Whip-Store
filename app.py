@@ -4,6 +4,7 @@ import hmac
 import io
 import os
 import re
+import tempfile
 import time
 import unicodedata
 import uuid
@@ -796,6 +797,9 @@ def add_security_headers(response):
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
     if os.environ.get("RAILWAY_ENVIRONMENT") or request.is_secure:
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    if request.path.startswith("/cdn-img/") and response.status_code in (200, 304):
+        response.headers.pop("Set-Cookie", None)
+        response.headers.pop("Vary", None)
     return response
 
 # Base de datos: usa SQLite local en desarrollo y DATABASE_URL automáticamente en Railway
@@ -894,22 +898,169 @@ def format_ars(value):
         return "$ 0"
 
 
-def optimize_cloudinary_url(url, width=480):
+_CLD_CACHE_DIR = os.path.join(tempfile.gettempdir(), "whip_cld_cache")
+_CLD_ALLOWED_WIDTHS = (480, 1000)
+
+
+def _allowed_cloudinary_clouds():
+    clouds = {"ddowcuhlu"}
+    env_cld = os.environ.get("CLOUDINARY_CLOUD_NAME", "").strip().lower()
+    if env_cld:
+        clouds.add(env_cld)
+    return clouds
+
+
+def _strip_cloudinary_transforms(rest):
+    clean = str(rest or "").split("?", 1)[0].split("#", 1)[0].lstrip("/")
+    while "/" in clean:
+        first_seg, rem = clean.split("/", 1)
+        if "," in first_seg or re.match(r"^(?:f_|q_|w_|h_|c_|dpr_|ar_|e_|g_|fl_)", first_seg):
+            clean = rem
+        else:
+            break
+    return clean
+
+
+def optimize_cloudinary_url(url, width=480, fmt="webp"):
     u = str(url or "").strip()
-    if not u or "res.cloudinary.com" not in u or "/upload/" not in u:
+    if not u:
         return u
-    prefix, rest = u.split("/upload/", 1)
-    if not rest:
+    try:
+        w = 1000 if int(width or 480) >= 800 else 480
+    except (TypeError, ValueError):
+        w = 480
+    ext = "jpg" if str(fmt or "webp").strip().lower() in ("jpg", "jpeg") else "webp"
+
+    m_proxy = re.match(
+        r"^(?:https?://[^/]+)?/cdn-img/\d+/([a-z0-9_-]{2,40})/(.+?)\.(?:webp|jpg)$",
+        u,
+        re.IGNORECASE,
+    )
+    if m_proxy:
+        cloud = m_proxy.group(1).lower()
+        orig_rest = m_proxy.group(2)
+        if ".." not in orig_rest and re.match(r"^[A-Za-z0-9_./%-]+$", orig_rest):
+            return f"/cdn-img/{w}/{cloud}/{orig_rest}.{ext}"
         return u
-    parts = rest.split("/", 1)
-    if len(parts) == 2 and re.match(r"^(?:f_|q_|w_|h_|c_|dpr_|ar_)", parts[0]):
-        rest = parts[1]
-    return f"{prefix}/upload/f_auto,q_auto,w_{int(width)}/{rest}"
+
+    m_cld = re.match(
+        r"^https?://res\.cloudinary\.com/([a-z0-9_-]{2,40})/image/upload/(.+)$",
+        u,
+        re.IGNORECASE,
+    )
+    if not m_cld:
+        return u
+    cloud = m_cld.group(1).lower()
+    if cloud not in _allowed_cloudinary_clouds():
+        return u
+    rest = _strip_cloudinary_transforms(m_cld.group(2))
+    if not rest or ".." in rest or "://" in rest or not re.match(r"^[A-Za-z0-9_./%-]+$", rest):
+        return u
+    return f"/cdn-img/{w}/{cloud}/{rest}.{ext}"
 
 
 @app.template_filter("cld")
-def cld_filter(url, width=480):
-    return optimize_cloudinary_url(url, width=width)
+def cld_filter(url, width=480, fmt="webp"):
+    return optimize_cloudinary_url(url, width=width, fmt=fmt)
+
+
+def _build_cdn_img_response(data, mimetype, cache_hit):
+    resp = Response(data, status=200, mimetype=mimetype)
+    resp.headers["Cache-Control"] = "public, max-age=31536000, s-maxage=31536000, immutable"
+    resp.headers["CDN-Cache-Control"] = "public, max-age=31536000, immutable"
+    resp.headers["X-Whip-Img-Cache"] = cache_hit
+    resp.set_etag(hashlib.md5(data).hexdigest())
+    resp.make_conditional(request)
+    resp.headers.pop("Set-Cookie", None)
+    resp.headers.pop("Vary", None)
+    return resp
+
+
+@app.route("/cdn-img/<int:width>/<path:cld_path>")
+def cdn_cloudinary_proxy(width, cld_path):
+    """Sirve imágenes de Cloudinary con caché local en disco y headers inmutables para Cloudflare Edge CDN."""
+    if width not in _CLD_ALLOWED_WIDTHS:
+        return Response("Invalid width", status=400, headers={"Cache-Control": "no-store"})
+
+    raw_path = str(cld_path or "").strip().lstrip("/")
+    if raw_path.endswith(".webp"):
+        fmt, mimetype, inner = "webp", "image/webp", raw_path[:-5]
+    elif raw_path.endswith(".jpg"):
+        fmt, mimetype, inner = "jpg", "image/jpeg", raw_path[:-4]
+    else:
+        return Response("Unsupported format", status=404, headers={"Cache-Control": "no-store"})
+
+    if "/" not in inner:
+        return Response("Invalid image path", status=400, headers={"Cache-Control": "no-store"})
+
+    cloud, orig_rest = inner.split("/", 1)
+    cloud = cloud.lower()
+    if not re.match(r"^[a-z0-9_-]{2,40}$", cloud) or cloud not in _allowed_cloudinary_clouds():
+        return Response("Forbidden cloud", status=403, headers={"Cache-Control": "no-store"})
+
+    if (
+        not orig_rest
+        or ".." in orig_rest
+        or "://" in orig_rest
+        or "\\" in orig_rest
+        or orig_rest.startswith("/")
+        or not re.match(r"^[A-Za-z0-9_./%-]+$", orig_rest)
+    ):
+        return Response("Invalid asset path", status=400, headers={"Cache-Control": "no-store"})
+
+    cache_hash = hashlib.sha256(f"{width}:{fmt}:{cloud}:{orig_rest}".encode("utf-8")).hexdigest()
+    cache_file = os.path.join(_CLD_CACHE_DIR, f"{cache_hash}.{fmt}")
+
+    if os.path.isfile(cache_file):
+        try:
+            with open(cache_file, "rb") as f:
+                cached_bytes = f.read()
+            if cached_bytes:
+                return _build_cdn_img_response(cached_bytes, mimetype, "HIT-DISK")
+        except OSError:
+            pass
+
+    upstream_url = f"https://res.cloudinary.com/{cloud}/image/upload/f_{fmt},q_auto,w_{width}/{orig_rest}"
+    fallback_url = f"https://res.cloudinary.com/{cloud}/image/upload/f_auto,q_auto,w_{width}/{orig_rest}"
+    try:
+        req = UrlRequest(
+            upstream_url,
+            headers={
+                "User-Agent": "WhipStore-CDNProxy/1.0",
+                "Accept": mimetype,
+            },
+        )
+        with urlopen(req, timeout=12) as up_resp:
+            img_bytes = up_resp.read(15 * 1024 * 1024 + 1)
+        if not img_bytes or len(img_bytes) > 15 * 1024 * 1024:
+            resp = redirect(fallback_url, code=302)
+            resp.headers["Cache-Control"] = "no-store"
+            return resp
+    except HTTPError as exc:
+        if exc.code == 404:
+            return Response(b"", status=404, headers={"Cache-Control": "public, max-age=300"})
+        resp = redirect(fallback_url, code=302)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+    except Exception:
+        resp = redirect(fallback_url, code=302)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    tmp_file = f"{cache_file}.{uuid.uuid4().hex[:8]}.tmp"
+    try:
+        os.makedirs(_CLD_CACHE_DIR, exist_ok=True)
+        with open(tmp_file, "wb") as f:
+            f.write(img_bytes)
+        os.replace(tmp_file, cache_file)
+    except OSError:
+        try:
+            if os.path.exists(tmp_file):
+                os.remove(tmp_file)
+        except OSError:
+            pass
+
+    return _build_cdn_img_response(img_bytes, mimetype, "MISS")
 
 
 def _site_base_url():
@@ -1392,7 +1543,7 @@ def expire_stale_unpaid_orders(force=False):
 
 @app.before_request
 def _auto_expire_reservations_hook():
-    if request.path.startswith("/static/"):
+    if request.path.startswith("/static/") or request.path.startswith("/cdn-img/"):
         return
     expire_stale_unpaid_orders(force=False)
 
@@ -2077,13 +2228,24 @@ def api_pos_web_orders_ping():
     return jsonify({"ok": True, "latest_id": latest_id, "new_orders": payload})
 
 
+def _restore_canonical_cloudinary_url(u):
+    m = re.match(
+        r"^(?:https?://[^/]+)?/cdn-img/\d+/([a-z0-9_-]{2,40})/(.+?)\.(?:webp|jpg)$",
+        str(u or "").strip(),
+        re.IGNORECASE,
+    )
+    if m:
+        return f"https://res.cloudinary.com/{m.group(1).lower()}/image/upload/{m.group(2)}"
+    return str(u or "").strip()
+
+
 def _sanitize_image_urls(raw_list):
-    """Permite únicamente rutas locales (/static/...) o URLs http(s) válidas."""
+    """Permite únicamente rutas locales (/static/...) o URLs http(s) válidas, restaurando URLs /cdn-img/ a su origen."""
     if not isinstance(raw_list, list):
         return []
     cleaned = []
     for item in raw_list:
-        u = str(item or "").strip()
+        u = _restore_canonical_cloudinary_url(item)
         if u.startswith("/static/") or u.startswith("https://") or u.startswith("http://"):
             cleaned.append(u[:500])
     return cleaned

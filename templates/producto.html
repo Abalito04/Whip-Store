@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% set _raw_imgs = product.images_json or ['/static/images/cat-cascos.jpg'] %}
-{% set _seo_img_first = (_raw_imgs[0] | cld(1000)) %}
+{% set _seo_img_first = (_raw_imgs[0] | cld(1000, 'jpg')) %}
 {% set _seo_img = _seo_img_first if _seo_img_first.startswith('http') else (SITE_URL ~ _seo_img_first) %}
 {% set _seo_desc = (product.brand ~ ' ' ~ product.name ~ ' — ' ~ (product.price|ars) ~ '. ' ~ (product.description or 'Stock real en Whip Store Argentina. Envíos a todo el país por Andreani.'))[:160] %}
 {% block title %}{{ product.name }} | Whip Store{% endblock %}

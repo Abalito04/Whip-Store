@@ -21,19 +21,33 @@
 
   function cldUrl(url, width = 480) {
     const u = String(url || "").trim();
-    if (!u || !u.includes("res.cloudinary.com") || !u.includes("/upload/")) return u;
-    const idx = u.indexOf("/upload/");
-    const prefix = u.slice(0, idx);
-    let rest = u.slice(idx + 8);
-    if (!rest) return u;
-    const slashIdx = rest.indexOf("/");
-    if (slashIdx > 0) {
+    if (!u) return u;
+    const w = Number(width) >= 800 ? 1000 : 480;
+    const proxyMatch = u.match(/^(?:https?:\/\/[^/]+)?\/cdn-img\/\d+\/([a-z0-9_-]{2,40})\/(.+?)\.(?:webp|jpg)$/i);
+    if (proxyMatch) {
+      const origRest = proxyMatch[2];
+      if (!origRest.includes("..") && /^[A-Za-z0-9_./%-]+$/.test(origRest)) {
+        return `/cdn-img/${w}/${proxyMatch[1].toLowerCase()}/${origRest}.webp`;
+      }
+      return u;
+    }
+    const cldMatch = u.match(/^https?:\/\/res\.cloudinary\.com\/([a-z0-9_-]{2,40})\/image\/upload\/(.+)$/i);
+    if (!cldMatch) return u;
+    const cloud = cldMatch[1].toLowerCase();
+    let rest = cldMatch[2].split("?")[0].split("#")[0].replace(/^\/+/, "");
+    while (rest.includes("/")) {
+      const slashIdx = rest.indexOf("/");
       const firstSeg = rest.slice(0, slashIdx);
-      if (/^(?:f_|q_|w_|h_|c_|dpr_|ar_)/.test(firstSeg)) {
+      if (firstSeg.includes(",") || /^(?:f_|q_|w_|h_|c_|dpr_|ar_|e_|g_|fl_)/.test(firstSeg)) {
         rest = rest.slice(slashIdx + 1);
+      } else {
+        break;
       }
     }
-    return `${prefix}/upload/f_auto,q_auto,w_${Number(width) || 480}/${rest}`;
+    if (!rest || rest.includes("..") || rest.includes("://") || !/^[A-Za-z0-9_./%-]+$/.test(rest)) {
+      return u;
+    }
+    return `/cdn-img/${w}/${cloud}/${rest}.webp`;
   }
 
   function getCart() {
