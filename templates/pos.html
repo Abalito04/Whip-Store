@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}?v=30">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/pos.css') }}?v=9">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/pos.css') }}?v=10">
   <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
 </head>
 <body>
@@ -758,8 +758,21 @@
     </div>
   </div>
 
+  <!-- MODAL DETALLE COMPLETO DE VENTA / PEDIDO -->
+  <div class="modal-backdrop" id="orderDetailModal" style="z-index:95;" onclick="if(event.target===this)window.WhipPOS.closeOrderDetail()">
+    <div class="modal-box order-detail-box">
+      <div class="cart-head" style="gap:10px; flex-wrap:wrap;">
+        <div id="orderDetailHeaderTitle" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <h2 style="margin:0; font-size:16px;">Detalle de Venta</h2>
+        </div>
+        <button type="button" onclick="window.WhipPOS.closeOrderDetail()" style="background:none; border:none; font-size:20px; cursor:pointer; color:var(--ink); padding:0 4px;" aria-label="Cerrar">✕</button>
+      </div>
+      <div id="orderDetailBody" class="order-detail-body"></div>
+    </div>
+  </div>
+
   <!-- MODAL TICKET IMPRIMIBLE -->
-  <div class="modal-backdrop" id="receiptModal" onclick="if(event.target===this)this.classList.remove('open')">
+  <div class="modal-backdrop" id="receiptModal" style="z-index:105;" onclick="if(event.target===this)this.classList.remove('open')">
     <div class="modal-box" style="max-width:420px;">
       <div class="cart-head">
         <h2>Comprobante de Venta</h2>
@@ -831,6 +844,6 @@
   <div id="posToast" class="pos-toast"></div>
 {% endif %}
 
-<script src="{{ url_for('static', filename='js/pos.js') }}?v=39"></script>
+<script src="{{ url_for('static', filename='js/pos.js') }}?v=40"></script>
 </body>
 </html>

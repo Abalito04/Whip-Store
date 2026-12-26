@@ -193,6 +193,14 @@
       renderCashTab();
       renderStockMovementsTab();
       renderRecentSalesTab();
+      if (currentDetailOrderId !== null && document.getElementById("orderDetailModal")?.classList.contains("open")) {
+        const stillExists = state.recentSales.some((x) => x.id === currentDetailOrderId);
+        if (stillExists) {
+          openOrderDetail(currentDetailOrderId);
+        } else {
+          closeOrderDetail();
+        }
+      }
     } catch (e) {
       toast("No se pudo actualizar el estado del POS", true);
     }
@@ -2455,21 +2463,26 @@
       const timePart = (o.created_at || "").split(" ")[1] || "";
       const itemsSummary = (o.items || []).map((i) => `${i.quantity}x ${i.product_name} (${i.variant_label})`).join(" · ");
       return `<tr>
-        <td><strong>#${o.order_number}</strong></td>
-        <td>
+        <td class="order-cell-clickable" title="Clic para abrir el detalle completo de la venta" onclick="window.WhipPOS.openOrderDetail(${o.id})">
+          <span class="order-num-pill">#${o.order_number}</span>
+        </td>
+        <td class="order-cell-clickable" title="Clic para abrir el detalle completo de la venta" onclick="window.WhipPOS.openOrderDetail(${o.id})">
           <span class="ch-badge ch-${ch}">${ch}</span>
           <div style="font-size:11px; color:#6b7280; margin-top:3px;">${timePart || o.created_at}</div>
         </td>
-        <td>
-          <strong>${esc(o.customer_name)}</strong>
+        <td class="order-cell-clickable" title="Clic para ver todos los datos del cliente, dirección, DNI y productos" onclick="window.WhipPOS.openOrderDetail(${o.id})">
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            <strong style="text-decoration:underline; text-decoration-color:#d1d5db; text-underline-offset:2px;">${esc(o.customer_name)}</strong>
+            ${o.customer_dni ? `<span style="font-size:10.5px; color:#4b5563; background:#f3f4f6; padding:1px 6px; border-radius:4px; font-weight:700;">DNI ${esc(o.customer_dni)}</span>` : ""}
+          </div>
           <div style="font-size:11.5px; color:#6b7280; max-width:260px;">${esc(itemsSummary)}</div>
           ${
             ch === "WEB" && (o.shipping_option || "").toUpperCase() !== "RETIRO_LOCAL" && o.shipping_address
-              ? `<div style="font-size:11px; color:#4b5563; margin-top:3px; max-width:260px;">📍 ${esc(o.shipping_address)}, ${esc(o.city || "")}${o.province ? `, ${esc(o.province)}` : ""} (CP ${esc(o.postal_code || "")})${o.customer_dni ? ` · DNI ${esc(o.customer_dni)}` : ""}</div>`
+              ? `<div style="font-size:11px; color:#4b5563; margin-top:3px; max-width:260px;">📍 ${esc(o.shipping_address)}, ${esc(o.city || "")}${o.province ? `, ${esc(o.province)}` : ""} (CP ${esc(o.postal_code || "")})</div>`
               : ""
           }
         </td>
-        <td>
+        <td class="order-cell-clickable" title="Clic para ver desglose completo" onclick="window.WhipPOS.openOrderDetail(${o.id})">
           <strong>${fmt(o.total)}</strong>
           <div style="font-size:11px; color:#6b7280;">${esc(o.payment_method)}</div>
           ${o.notes ? `<div style="font-size:10.5px; color:#111; font-family:monospace;">${esc(o.notes)}</div>` : ""}
@@ -2516,8 +2529,9 @@
           </div>
         </td>
         <td style="text-align:right; white-space:nowrap;">
+          <button type="button" class="btn btn-dark" style="height:30px; padding:0 10px; font-size:11.5px; margin-right:4px;" title="Ver toda la información de la venta" onclick="window.WhipPOS.openOrderDetail(${o.id})">👁️ Detalle</button>
           <button type="button" class="btn btn-outline" style="height:30px; padding:0 10px; font-size:11.5px;" onclick="window.WhipPOS.reprintOrder(${o.id})">🧾 Ticket</button>
-          ${o.payment_status !== "CANCELLED" ? `<button type="button" class="btn btn-outline" style="height:30px; padding:0 10px; font-size:11.5px; border-color:#e63946; color:#e63946;" onclick="window.WhipPOS.cancelOrder(${o.id})">Anular</button>` : `<span style="font-size:11.5px; font-weight:700; color:#e63946; margin-left:6px;">Anulado</span>`}
+          ${o.payment_status !== "CANCELLED" ? `<button type="button" class="btn btn-outline" style="height:30px; padding:0 10px; font-size:11.5px; border-color:#e63946; color:#e63946; margin-left:4px;" onclick="window.WhipPOS.cancelOrder(${o.id})">Anular</button>` : `<span style="font-size:11.5px; font-weight:700; color:#e63946; margin-left:6px;">Anulado</span>`}
           <button type="button" class="btn btn-outline" title="Eliminar venta definitivamente" style="height:30px; padding:0 9px; font-size:11.5px; border-color:#991b1b; color:#991b1b; margin-left:4px;" onclick="window.WhipPOS.deleteOrder(${o.id}, ${o.order_number})">🗑️</button>
         </td>
       </tr>`;
@@ -2717,6 +2731,340 @@
     }
   }
 
+  let currentDetailOrderId = null;
+
+  function findVariantInfo(variantId) {
+    if (!variantId) return null;
+    for (const p of state.products || []) {
+      const v = (p.variants || []).find((x) => x.id === variantId);
+      if (v) {
+        const colorImg = p.color_images && v.color && p.color_images[v.color] ? p.color_images[v.color] : "";
+        const img = colorImg || (p.images && p.images[0]) || "";
+        return { sku: v.sku || "", image: img, brand: p.brand || "", slug: p.slug || "" };
+      }
+    }
+    return null;
+  }
+
+  function closeOrderDetail() {
+    currentDetailOrderId = null;
+    document.getElementById("orderDetailModal")?.classList.remove("open");
+  }
+
+  async function saveDetailTracking(orderId) {
+    const val = document.getElementById(`detail-trk-${orderId}`)?.value.trim() || "";
+    const rowInp = document.getElementById(`trk-${orderId}`);
+    if (rowInp) rowInp.value = val;
+    await updateOrderField(orderId, "tracking_code", val);
+  }
+
+  async function copyOrderShippingInfo(orderId) {
+    const o = state.recentSales.find((x) => x.id === orderId);
+    if (!o) return;
+    const shipOptMap = {
+      ANDREANI_DOMICILIO: "Envío a Domicilio (Andreani)",
+      ANDREANI_SUCURSAL: "Retiro en Sucursal Andreani",
+      RETIRO_LOCAL: "Retiro por el local (Santa Rosa)",
+    };
+    const modeLabel = shipOptMap[(o.shipping_option || "").toUpperCase()] || (o.channel === "WEB" ? (o.shipping_option || "Envío") : "Mostrador / Local");
+    const lines = [
+      `Pedido #${o.order_number} (${o.channel || "WEB"}) — ${o.created_at || ""}`,
+      `Cliente: ${o.customer_name || "—"}`,
+      o.customer_dni ? `DNI: ${o.customer_dni}` : null,
+      o.customer_phone && o.customer_phone !== "-" ? `Teléfono: ${o.customer_phone}` : null,
+      o.customer_email && !o.customer_email.startsWith("mostrador@") ? `Email: ${o.customer_email}` : null,
+      `Entrega: ${modeLabel}`,
+      o.shipping_address ? `Dirección: ${o.shipping_address}` : null,
+      o.city || o.province || o.postal_code
+        ? `Localidad: ${[o.city, o.province].filter(Boolean).join(", ")}${o.postal_code ? ` (CP ${o.postal_code})` : ""}`
+        : null,
+      o.tracking_code ? `Seguimiento Andreani: ${o.tracking_code}` : null,
+    ].filter(Boolean);
+    try {
+      await navigator.clipboard.writeText(lines.join("\n"));
+      toast("📋 Datos de la venta copiados al portapapeles");
+    } catch {
+      toast("No se pudo copiar automáticamente", true);
+    }
+  }
+
+  function openOrderDetail(orderId) {
+    const o = state.recentSales.find((x) => x.id === orderId);
+    if (!o) return;
+    currentDetailOrderId = orderId;
+
+    const modal = document.getElementById("orderDetailModal");
+    const headEl = document.getElementById("orderDetailHeaderTitle");
+    const bodyEl = document.getElementById("orderDetailBody");
+    if (!modal || !headEl || !bodyEl) return;
+
+    const ch = o.channel || "WEB";
+    const payStatusMap = {
+      PAID: { label: "Pagado", bg: "#dcfce7", color: "#166534", border: "#86efac" },
+      PENDING: { label: "Pendiente de pago", bg: "#fef3c7", color: "#92400e", border: "#fde68a" },
+      CANCELLED: { label: "Cancelado / Anulado", bg: "#fee2e2", color: "#991b1b", border: "#fecaca" },
+    };
+    const shipStatusMap = {
+      UNFULFILLED: { label: "Sin preparar", bg: "#f3f4f6", color: "#374151" },
+      PREPARING: { label: "Preparando", bg: "#dbeafe", color: "#1e40af" },
+      SHIPPED: { label: "Enviado", bg: "#ede9fe", color: "#5b21b6" },
+      DELIVERED: { label: "Entregado", bg: "#dcfce7", color: "#166534" },
+    };
+    const shipOptMap = {
+      ANDREANI_DOMICILIO: "🚚 Envío a Domicilio (Andreani)",
+      ANDREANI_SUCURSAL: "🏢 Retiro en Sucursal Andreani",
+      RETIRO_LOCAL: "📍 Retiro en local (Santa Rosa)",
+    };
+
+    const ps = payStatusMap[o.payment_status] || { label: o.payment_status, bg: "#f3f4f6", color: "#111", border: "#d1d5db" };
+    const ss = shipStatusMap[o.shipping_status] || { label: o.shipping_status, bg: "#f3f4f6", color: "#111" };
+    const optUpper = (o.shipping_option || "").toUpperCase();
+    const isPickup = optUpper === "RETIRO_LOCAL";
+    const deliveryLabel = shipOptMap[optUpper] || (ch === "WEB" ? (o.shipping_option || "🚚 Envío / A coordinar") : "🏪 Venta presencial / directa");
+
+    headEl.innerHTML = `
+      <h2 style="margin:0; font-size:16.5px; font-weight:800;">Pedido #${esc(o.order_number)}</h2>
+      <span class="ch-badge ch-${esc(ch)}">${esc(ch)}</span>
+      <span style="font-size:11.5px; font-weight:800; padding:3px 9px; border-radius:999px; background:${ps.bg}; color:${ps.color}; border:1px solid ${ps.border};">${ps.label}</span>
+      <span style="font-size:11.5px; font-weight:700; padding:3px 9px; border-radius:999px; background:${ss.bg}; color:${ss.color};">${ss.label}</span>
+      <span style="font-size:12px; color:#6b7280; font-weight:600;">🕒 ${esc(o.created_at || "")}</span>
+    `;
+
+    const hasRealPhone = Boolean(o.customer_phone && o.customer_phone !== "-" && o.customer_phone.replace(/\D/g, "").length >= 6);
+    const waPhone = hasRealPhone ? formatArWhatsAppPhone(o.customer_phone) : "";
+    const directWaHref = waPhone
+      ? `https://wa.me/${waPhone}?text=${encodeURIComponent(`¡Hola ${(o.customer_name || "").split(" ")[0] || ""}! Te escribimos de Whip Store por tu pedido #${o.order_number}.`)}`
+      : "";
+    const hasRealEmail = Boolean(o.customer_email && o.customer_email !== "-" && !o.customer_email.startsWith("mostrador@"));
+
+    const cleanTrk = String(o.tracking_code || "").trim().replace(/\s+/g, "");
+    const andreaniTrackHref = cleanTrk ? `https://www.andreani.com/#!/informacionEnvio/${encodeURIComponent(cleanTrk)}` : "";
+
+    const itemsCount = (o.items || []).reduce((acc, it) => acc + (Number(it.quantity) || 0), 0);
+    const itemsHtml = (o.items || [])
+      .map((it) => {
+        const vInfo = findVariantInfo(it.variant_id);
+        const rawImg = it.image_url || (vInfo && vInfo.image) || "";
+        const thumb = rawImg ? cldUrl(rawImg, 480) : "";
+        const sku = vInfo && vInfo.sku ? vInfo.sku : "";
+        const lineTotal = (Number(it.unit_price) || 0) * (Number(it.quantity) || 0);
+        return `
+          <div class="order-detail-item">
+            ${
+              thumb
+                ? `<img src="${esc(thumb)}" alt="" loading="lazy" decoding="async" style="width:46px; height:46px; border-radius:8px; object-fit:contain; background:#f8f9fa; border:1px solid #e5e7eb; padding:2px; flex-shrink:0;">`
+                : `<div style="width:46px; height:46px; border-radius:8px; background:#f3f4f6; border:1px solid #e5e7eb; display:flex; align-items:center; justify-content:center; font-size:18px; flex-shrink:0;">📦</div>`
+            }
+            <div style="flex:1; min-width:0;">
+              <div style="font-size:13px; font-weight:800; color:#111;">${esc(it.product_name)}</div>
+              <div style="font-size:11.5px; color:#4b5563; display:flex; gap:8px; flex-wrap:wrap; margin-top:2px;">
+                <span>${esc(it.variant_label || "Único")}</span>
+                ${sku ? `<span style="font-family:monospace; color:#6b7280; background:#f3f4f6; padding:0 5px; border-radius:4px;">SKU: ${esc(sku)}</span>` : ""}
+              </div>
+            </div>
+            <div style="text-align:right; flex-shrink:0;">
+              <div style="font-size:13.5px; font-weight:800; color:#111;">${fmt(lineTotal)}</div>
+              <div style="font-size:11px; color:#6b7280;">${it.quantity} × ${fmt(it.unit_price)}</div>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    const stockNote = o.stock_restored
+      ? `<span style="color:#b91c1c;">↩ Stock reintegrado (venta anulada)</span>`
+      : o.stock_deducted
+      ? `<span style="color:#166534;">✓ Descontado del inventario</span>`
+      : `<span style="color:#92400e;">⏳ Pendiente de descuento (hasta acreditar pago)</span>`;
+
+    bodyEl.innerHTML = `
+      <div class="order-detail-grid">
+        <!-- CLIENTE -->
+        <div class="order-detail-card">
+          <div class="order-detail-card-title">
+            <span>👤 Datos del Cliente</span>
+            <button type="button" class="btn btn-outline" style="height:24px; padding:0 8px; font-size:11px; background:#fff;" onclick="window.WhipPOS.copyOrderShippingInfo(${o.id})">📋 Copiar todo</button>
+          </div>
+          <dl class="order-detail-kv">
+            <dt>Nombre</dt>
+            <dd>${esc(o.customer_name || "Consumidor Final")}</dd>
+            <dt>DNI</dt>
+            <dd>${o.customer_dni ? `<span style="font-family:monospace; font-size:13px;">${esc(o.customer_dni)}</span>` : `<span style="color:#9ca3af; font-weight:500;">No informado</span>`}</dd>
+            <dt>Teléfono / Wsp</dt>
+            <dd>
+              ${
+                hasRealPhone
+                  ? `<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                       <span>${esc(o.customer_phone)}</span>
+                       ${directWaHref ? `<a href="${directWaHref}" target="_blank" rel="noopener" style="font-size:11px; font-weight:800; color:#065f46; background:#dcfce7; border:1px solid #86efac; padding:1px 7px; border-radius:999px; text-decoration:none;">💬 Abrir Wsp ↗</a>` : ""}
+                     </div>`
+                  : `<span style="color:#9ca3af; font-weight:500;">No informado</span>`
+              }
+            </dd>
+            <dt>Email</dt>
+            <dd>${hasRealEmail ? `<a href="mailto:${esc(o.customer_email)}" style="color:#111; text-decoration:underline;">${esc(o.customer_email)}</a>` : `<span style="color:#9ca3af; font-weight:500;">No informado</span>`}</dd>
+          </dl>
+        </div>
+
+        <!-- PAGO -->
+        <div class="order-detail-card">
+          <div class="order-detail-card-title">
+            <span>💳 Pago y Estado</span>
+          </div>
+          <dl class="order-detail-kv">
+            <dt>Medio de pago</dt>
+            <dd>${esc(o.payment_method || "—")}</dd>
+            <dt>Estado pago</dt>
+            <dd>
+              <select onchange="window.WhipPOS.updateOrderField(${o.id}, 'payment_status', this.value)" style="height:28px; border-radius:7px; border:1px solid #d1d5db; background:#fff; color:#111; font-size:12px; font-weight:700; padding:0 8px;">
+                <option value="PENDING" ${o.payment_status === "PENDING" ? "selected" : ""}>Pendiente</option>
+                <option value="PAID" ${o.payment_status === "PAID" ? "selected" : ""}>Pagado</option>
+                <option value="CANCELLED" ${o.payment_status === "CANCELLED" ? "selected" : ""}>Cancelado</option>
+              </select>
+            </dd>
+            ${
+              o.mp_payment_id
+                ? `<dt>ID Mercado Pago</dt><dd><code style="background:#fff; border:1px solid #e5e7eb; padding:1px 6px; border-radius:5px; font-size:12px;">#${esc(o.mp_payment_id)}</code></dd>`
+                : ""
+            }
+            ${
+              o.notes
+                ? `<dt>Notas / Comp.</dt><dd><span style="font-family:monospace; background:#fff; border:1px solid #e5e7eb; padding:1px 6px; border-radius:5px; font-size:12px;">${esc(o.notes)}</span></dd>`
+                : ""
+            }
+            <dt>Inventario</dt>
+            <dd style="font-size:11.5px;">${stockNote}</dd>
+          </dl>
+        </div>
+      </div>
+
+      <!-- ENTREGA Y ENVÍO -->
+      <div class="order-detail-card">
+        <div class="order-detail-card-title">
+          <span>🚚 Datos de Entrega / Envío</span>
+          <select onchange="window.WhipPOS.updateOrderField(${o.id}, 'shipping_status', this.value)" style="height:27px; border-radius:7px; border:1px solid #d1d5db; background:#fff; color:#111; font-size:11.5px; font-weight:700; padding:0 8px; text-transform:none; letter-spacing:normal;">
+            <option value="UNFULFILLED" ${o.shipping_status === "UNFULFILLED" ? "selected" : ""}>Estado: Sin preparar</option>
+            <option value="PREPARING" ${o.shipping_status === "PREPARING" ? "selected" : ""}>Estado: Preparando</option>
+            <option value="SHIPPED" ${o.shipping_status === "SHIPPED" ? "selected" : ""}>Estado: Enviado</option>
+            <option value="DELIVERED" ${o.shipping_status === "DELIVERED" ? "selected" : ""}>Estado: Entregado</option>
+          </select>
+        </div>
+        <dl class="order-detail-kv">
+          <dt>Modalidad</dt>
+          <dd>${esc(deliveryLabel)}</dd>
+          <dt>Dirección</dt>
+          <dd>${esc(o.shipping_address || "—")}</dd>
+          <dt>Ciudad / Prov.</dt>
+          <dd>${esc([o.city, o.province].filter(Boolean).join(", ") || "—")}</dd>
+          <dt>Código Postal</dt>
+          <dd>${o.postal_code ? `<span style="font-family:monospace; font-size:13px;">${esc(o.postal_code)}</span>` : "—"}</dd>
+          ${
+            o.andreani_pedido_id
+              ? `<dt>Pre-envío Andreani</dt>
+                 <dd style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                   <span style="color:#00a650; font-family:monospace;">#${esc(o.andreani_pedido_id)}</span>
+                   <a href="https://pymes.andreani.com/ver-envios?tab=integraciones" target="_blank" rel="noopener" style="font-size:11px; font-weight:800; color:#111; background:#fff; border:1px solid #111; padding:1px 8px; border-radius:6px; text-decoration:none;">🖨️ Pagar / Etiqueta ↗</a>
+                 </dd>`
+              : ""
+          }
+        </dl>
+
+        ${
+          ch === "WEB"
+            ? `<div style="margin-top:4px; padding-top:10px; border-top:1px dashed #d1d5db; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                 ${
+                   !isPickup
+                     ? `<div style="display:flex; gap:6px; align-items:center; flex:1; min-width:220px;">
+                          <input type="text" id="detail-trk-${o.id}" value="${esc(o.tracking_code || "")}" placeholder="Tracking Andreani (ej: 36000...)" style="flex:1; height:32px; font-size:12px; padding:0 10px; border-radius:7px; border:1px solid #d1d5db; background:#fff; color:#111;">
+                          <button type="button" class="btn btn-outline" style="height:32px; padding:0 10px; font-size:11.5px; background:#fff;" onclick="window.WhipPOS.saveDetailTracking(${o.id})">Guardar</button>
+                          ${andreaniTrackHref ? `<a href="${andreaniTrackHref}" target="_blank" rel="noopener" class="btn btn-outline" style="height:32px; padding:0 9px; font-size:11.5px; background:#fff;" title="Abrir seguimiento en Andreani">🔎 Ver ↗</a>` : ""}
+                        </div>`
+                     : ""
+                 }
+                 ${
+                   o.payment_status !== "CANCELLED"
+                     ? `<button type="button" class="btn btn-outline" style="height:32px; padding:0 11px; font-size:11.5px; border-color:#86efac; background:#f0fdf4; color:#065f46; font-weight:800;" onclick="window.WhipPOS.sendOrderTrackingWhatsApp(${o.id})">
+                          💬 ${isPickup ? "Avisar retiro (Wsp)" : "Enviar Tracking (Wsp)"}
+                        </button>`
+                     : ""
+                 }
+                 ${
+                   o.payment_status !== "CANCELLED" && !isPickup && !o.andreani_pedido_id
+                     ? `<button type="button" class="btn btn-outline" style="height:32px; padding:0 11px; font-size:11.5px; border-color:#e63946; color:#e63946; background:#fff; font-weight:800;" onclick="window.WhipPOS.createAndreaniShipment(${o.id}, false)">🚚 Enviar a Andreani</button>`
+                     : ""
+                 }
+               </div>`
+            : ""
+        }
+      </div>
+
+      <!-- PRODUCTOS Y DESGLOSE -->
+      <div class="order-detail-card" style="background:#fff;">
+        <div class="order-detail-card-title">
+          <span>🛍️ Productos comprados (${itemsCount} u.)</span>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:7px;">
+          ${itemsHtml || `<div style="font-size:12.5px; color:#6b7280;">Sin detalle de productos.</div>`}
+        </div>
+        <div style="margin-top:6px; padding-top:10px; border-top:1px solid #e5e7eb; display:flex; flex-direction:column; gap:5px; font-size:13px;">
+          <div style="display:flex; justify-content:space-between; color:#4b5563;">
+            <span>Subtotal productos</span>
+            <strong>${fmt(o.subtotal)}</strong>
+          </div>
+          ${
+            (o.discount_amount || 0) > 0
+              ? `<div style="display:flex; justify-content:space-between; color:#00a650;">
+                   <span>Descuento aplicado</span>
+                   <strong>- ${fmt(o.discount_amount)}</strong>
+                 </div>`
+              : ""
+          }
+          ${
+            ch === "WEB" || (o.shipping_cost || 0) > 0
+              ? `<div style="display:flex; justify-content:space-between; color:#4b5563;">
+                   <span>Costo de envío</span>
+                   <strong>${(o.shipping_cost || 0) > 0 ? fmt(o.shipping_cost) : "Sin cargo"}</strong>
+                 </div>`
+              : ""
+          }
+          <div style="display:flex; justify-content:space-between; font-size:16.5px; font-weight:800; color:#111; padding-top:6px; border-top:1px dashed #d1d5db; margin-top:2px;">
+            <span>TOTAL</span>
+            <span>${fmt(o.total)}</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- ACCIONES INFERIORES -->
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; padding-top:2px;">
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-dark" style="height:34px; padding:0 14px; font-size:12px;" onclick="window.WhipPOS.reprintOrder(${o.id})">🧾 Ver / Imprimir Ticket</button>
+          ${
+            o.payment_status !== "CANCELLED"
+              ? `<button type="button" class="btn btn-outline" style="height:34px; padding:0 12px; font-size:12px; border-color:#e63946; color:#e63946;" onclick="window.WhipPOS.cancelOrder(${o.id})">Anular venta</button>`
+              : ""
+          }
+          <button type="button" class="btn btn-outline" style="height:34px; padding:0 12px; font-size:12px; border-color:#991b1b; color:#991b1b;" onclick="window.WhipPOS.deleteOrder(${o.id}, ${o.order_number})">🗑️ Eliminar</button>
+        </div>
+        <button type="button" class="btn btn-outline" style="height:34px; padding:0 16px; font-size:12px;" onclick="window.WhipPOS.closeOrderDetail()">Cerrar</button>
+      </div>
+    `;
+
+    modal.classList.add("open");
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    const receiptModal = document.getElementById("receiptModal");
+    if (receiptModal?.classList.contains("open")) {
+      receiptModal.classList.remove("open");
+      return;
+    }
+    const detailModal = document.getElementById("orderDetailModal");
+    if (detailModal?.classList.contains("open")) {
+      closeOrderDetail();
+    }
+  });
+
   function sendOrderTrackingWhatsApp(orderId) {
     const o = state.recentSales.find((x) => x.id === orderId);
     if (!o) return;
@@ -2735,8 +3083,9 @@
         (itemsLines ? `${itemsLines}\n\n` : "\n") +
         `¡Te esperamos! Cualquier consulta escribinos por acá. 🙌`;
     } else {
+      const detailInp = document.getElementById(`detail-trk-${orderId}`);
       const inp = document.getElementById(`trk-${orderId}`);
-      let trk = (inp ? inp.value : o.tracking_code || "").trim();
+      let trk = ((detailInp && detailInp.value.trim()) || (inp && inp.value.trim()) || o.tracking_code || "").trim();
       const isOnlyInternalPedidoId =
         Boolean(o.andreani_pedido_id) && trk === o.andreani_pedido_id && !/^36\d{10,}$/.test(trk);
 
@@ -3051,6 +3400,10 @@
     },
     updateOrderField,
     saveTracking,
+    openOrderDetail,
+    closeOrderDetail,
+    saveDetailTracking,
+    copyOrderShippingInfo,
     toggleAndreaniOriginPanel,
     saveAndreaniOriginBranch,
     sendOrderTrackingWhatsApp,
@@ -3120,6 +3473,7 @@
       window.WhipPOS.switchTab("ventas");
       const webFilterBtn = document.querySelector('.sales-filter-btn[onclick*="WEB"]');
       window.WhipPOS.setSalesFilter("WEB", webFilterBtn || null);
+      if (order.id) window.WhipPOS.openOrderDetail(order.id);
     });
     stack.prepend(card);
 

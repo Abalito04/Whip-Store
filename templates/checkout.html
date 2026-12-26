@@ -41,7 +41,7 @@
           <div class="form-grid">
             <div class="field">
               <label>Nombre y Apellido *</label>
-              <input type="text" id="coName" required placeholder="Ej: Matías Abalo">
+              <input type="text" id="coName" required placeholder="Ej: Pablo García">
             </div>
             <div class="field">
               <label>DNI *</label>
@@ -852,7 +852,7 @@
         box.style.display = "block";
 
         const waText = encodeURIComponent(
-          `¡Hola Whip Helmets! Acabo de realizar el pedido #${ord.order_number} por ${window.WhipStore.formatARS(ord.total)}${ord.payment_method === "TRANSFERENCIA" ? " y envío mi comprobante." : "."}`
+          `¡Hola Whip Store! Acabo de realizar el pedido #${ord.order_number} por ${window.WhipStore.formatARS(ord.total)}${ord.payment_method === "TRANSFERENCIA" ? " y envío mi comprobante." : "."}`
         );
 
         const esc = (s) =>
