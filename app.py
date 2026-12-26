@@ -46,7 +46,7 @@ STORE_ORIGIN_CP = "6300"
 STORE_CITY = "Santa Rosa, La Pampa"
 STORE_WHATSAPP = os.environ.get("WSP_NUMERO", "549295454401").strip()
 STORE_INSTAGRAM = "https://www.instagram.com/whip.helmets/"
-TRANSFERENCIA_ALIAS = os.environ.get("TRANSFERENCIA_ALIAS", "WHIP.HELMETS").strip()
+TRANSFERENCIA_ALIAS = os.environ.get("TRANSFERENCIA_ALIAS", "").strip() or "whipstore.lp"
 TRANSFERENCIA_CBU = os.environ.get("TRANSFERENCIA_CBU", "Consultar por WhatsApp").strip()
 TRANSFERENCIA_TITULAR = os.environ.get("TRANSFERENCIA_TITULAR", "Whip Helmets Argentina").strip()
 TRANSFERENCIA_CUIL = os.environ.get("TRANSFERENCIA_CUIL", "").strip()
@@ -1081,7 +1081,7 @@ def inject_globals():
         "STORE_CITY": STORE_CITY,
         "STORE_WHATSAPP": os.environ.get("WSP_NUMERO", STORE_WHATSAPP).strip(),
         "STORE_INSTAGRAM": STORE_INSTAGRAM,
-        "TRANSFERENCIA_ALIAS": os.environ.get("TRANSFERENCIA_ALIAS", TRANSFERENCIA_ALIAS).strip(),
+        "TRANSFERENCIA_ALIAS": os.environ.get("TRANSFERENCIA_ALIAS", "").strip() or TRANSFERENCIA_ALIAS,
         "TRANSFERENCIA_CBU": os.environ.get("TRANSFERENCIA_CBU", TRANSFERENCIA_CBU).strip(),
         "TRANSFERENCIA_TITULAR": os.environ.get("TRANSFERENCIA_TITULAR", TRANSFERENCIA_TITULAR).strip(),
         "TRANSFERENCIA_CUIL": os.environ.get("TRANSFERENCIA_CUIL", TRANSFERENCIA_CUIL).strip(),
